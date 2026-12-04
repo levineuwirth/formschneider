@@ -429,6 +429,20 @@ def test_registration_reads_where_the_model_drew_the_letter():
     assert wide["stretch"] == pytest.approx(0.405, abs=0.01)
 
 
+def test_a_picture_sent_back_transparent_lies_on_white():
+    # OpenAI answered pilot-ornament-prompt (2026-12-04) in RGBA: black
+    # everywhere, its drawing in the alpha. Gray alone reads it all as ink.
+    from canvas import registration
+    path, box = capital(SPECTRAL.format(weight="SemiBold"), "F")
+    canvas, editable, lay = letter_canvas(path, box, (512, 512), grow=10)
+    rgba = np.zeros((512, 512, 4), np.uint8)
+    rgba[..., 3] = 255 - np.asarray(canvas)                       # opaque black where the letter is
+    sent = Image.fromarray(rgba, "RGBA")
+    assert registration(sent, canvas, lay, 10)["band"] == 0
+    back = np.asarray(put_back(sent, canvas, editable, lay))
+    assert back.mean() > 128                                       # the ground is white, not black
+
+
 def test_a_fal_request_is_priced_by_its_billable_units():
     assert run.usd({"billable_units": "1.5"}, None, 0.048) == pytest.approx(0.072)
     assert run.usd({"billable_units": None}, None, 0.048) is None

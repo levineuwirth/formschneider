@@ -51,7 +51,7 @@ from initial import initial_svg, measure
 from letter import capital
 from model import NotSent, Request, error_fields
 from paths import Path, fmt
-from raster import bare_svg, rasterize
+from raster import bare_svg, flatten, rasterize
 from simplify import simplify
 
 ROOT = File(__file__).resolve().parent.parent
@@ -325,7 +325,7 @@ def picture(out: File, r: dict) -> Image.Image:
     data = (out / r["output"]["file"]).read_bytes()
     if _sha(data) != r["output"]["sha256"]:
         raise SystemExit(f"{r['id']}: the picture is not the one the record says was made")
-    gray = Image.open(io.BytesIO(data)).convert("L")
+    gray = flatten(Image.open(io.BytesIO(data)))   # a picture sent back transparent lies on white
     if r.get("crop") == "ink":
         gray = crop_to_ink(gray)
     elif r.get("crop"):

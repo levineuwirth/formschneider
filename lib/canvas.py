@@ -18,7 +18,7 @@ from scipy.ndimage import distance_transform_edt
 
 from glyph import glyph
 from paths import Path
-from raster import bare_svg, ink, rasterize
+from raster import bare_svg, flatten, ink, rasterize
 
 
 @dataclass(frozen=True)
@@ -79,7 +79,7 @@ def registration(output: Image.Image, canvas: Image.Image, lay: Layout, grow: fl
     stretch     how far the picture's shape is from the canvas's, as a share,
                 for a model that chose its own size"""
     from prepare import otsu
-    out = output.convert("L")
+    out = flatten(output)
     stretch = abs(math.log(out.width / out.height * canvas.height / canvas.width))
     if out.size != canvas.size:
         out = out.resize(canvas.size, Image.Resampling.LANCZOS)
@@ -115,7 +115,7 @@ def put_back(output: Image.Image, canvas: Image.Image, editable: np.ndarray,
              lay: Layout) -> Image.Image:
     """The model's picture with the letter and halo restored from the canvas,
     cropped to the block, in gray."""
-    out = output.convert("L")
+    out = flatten(output)
     if out.size != canvas.size:
         canvas = canvas.resize(out.size, Image.Resampling.LANCZOS)
         editable = np.asarray(Image.fromarray(editable).resize(out.size, Image.Resampling.NEAREST))

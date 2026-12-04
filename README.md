@@ -119,7 +119,9 @@ be checked against git.
 - **References:** EB Garamond Initials' D, G, L, N, Q and T, none of the
   trial's letters, so no reference can be copied.
 - **Finishing:** every picture gets the same fixed finishing, the setting
-  fixed on the scans before any generated picture was seen. With
+  fixed on the scans before any generated picture was seen, after the
+  picture is laid on white (a model may answer with a transparent
+  ground: OpenAI did in pilot-ornament-prompt, not in the pilot). With
   `[finish] crop = "ink"` (the matched run, recorded with each request),
   a whole initial is first cut to its ink, as the ornament route is cut to
   its block: the pilot's whole initials left about 5% white on every side.
