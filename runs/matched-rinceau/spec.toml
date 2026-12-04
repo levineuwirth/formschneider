@@ -100,8 +100,14 @@ usd_per_unit = 0.09         # not on fal's pricing page; its own page: $0.09 an 
 terms = "Through fal.ai (fal.ai/terms): commercial use per the model's page, as of 2026-11-03."
 
 [prompt]
-# The pilot's words. The ornament prompt may change with what
-# pilot-ornament-prompt shows, before anything here is sent.
+# The whole-initial prompt is the pilot's words. The ornament prompt is
+# pilot-ornament-open's, frozen 2026-12-04 after two rounds on O, S and W by
+# OpenAI's model alone: pilot-ornament-prompt filled the O's counters and kept
+# the S where it was sent but drew a ground over budget; pilot-ornament-open
+# asked for an open ground and every cut fit, nine at the fixed finishing's
+# tolerance. The rim (a letter redrawn heavier around the kept one, the W's
+# every time) is not prompted against: the author takes it as a look, not a
+# fault. No further wording is tried, so no model's results choose the prompt.
 whole = """\
 A woodcut ornamental initial as printed in France in the sixteenth century: \
 the capital letter {letter}, large and centered in a block that fills the \
@@ -113,10 +119,12 @@ shading, no hatching, no gray. The reference images show the style to \
 follow; take their ornament, not their letters."""
 ornament = """\
 The first image is a woodcut ornamental initial in which only the capital \
-letter {letter} has been cut. Fill the empty white space around the letter \
-with vine scrolls (rinceau) of curling stems, leaves and small flowers, cut \
-as solid black shapes on an open white ground and filling the picture \
-evenly, in the style of the other images. Leave the letter exactly as it is, \
-with a thin white gap around it. Draw no letters, words or frame. Black ink \
-on white only, crisp flat edges: no paper texture, no shading, no hatching, \
+letter {letter} has been cut. Fill the empty white space with vine scrolls \
+(rinceau) of curling stems, a few large leaves and small flowers, cut as \
+solid black shapes on an open white ground, with generous white between \
+them, in the style of the other images. Fill the spaces enclosed by the \
+letter as well, in the same open manner as the rest. The letter stays \
+exactly as it is: do not redraw, thicken, outline or double it, and keep \
+a thin white gap around it. Draw no letters, words or frame. Black ink on \
+white only, crisp flat edges: no paper texture, no shading, no hatching, \
 no gray."""
