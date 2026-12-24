@@ -16,6 +16,7 @@ fits already.
 Usage: choices NAME DIR
 """
 
+import argparse
 import collections
 import json
 import sys
@@ -27,12 +28,14 @@ import run
 from finish import BUDGET, FINISH, LADDER
 
 
-def main() -> None:
-    spec = run.load(sys.argv[1])
-    src = File(sys.argv[2]) / "choices"
-    out = ROOT / "out" / "runs" / spec["name"]
+def write(spec: dict, src: File, root: File = ROOT) -> tuple[File, list[dict], dict, dict]:
+    """The choices exported to `src`, checked and written beside the
+    verdicts; with them, the finished measures by id and the set the site
+    would take, each kept initial's id with its tolerance."""
+    src = src / "choices"
+    out = root / "out" / "runs" / spec["name"]
     finished = {m["id"]: m for m in json.loads((out / "finished" / "measures.json").read_text())}
-    kept = {i for i, v in run.verdicts(spec, must=True).items() if v == "keep"}
+    kept = {i for i, v in run.verdicts(spec, root, must=True).items() if v == "keep"}
     over = {i for i in kept if finished[i]["path_bytes"] > BUDGET}
     choices = {f.stem: json.loads(f.read_text()) for f in sorted(src.glob("*.json"))}
     if stray := sorted(set(choices) - over):
@@ -52,10 +55,20 @@ def main() -> None:
         m = finished[i]
         rows.append({"id": i, "route": m["route"], "letter": m["letter"], "attempt": m["attempt"],
                      "verdict": c["verdict"], "tolerance": c["tolerance"], "at": c["at"]})
-    path = ROOT / "runs" / spec["name"] / "choices.jsonl"
+    path = root / "runs" / spec["name"] / "choices.jsonl"
     path.write_text("".join(json.dumps(x) + "\n" for x in rows))
     site = {i: FINISH["tolerance"] for i in kept - over}
     site |= {x["id"]: x["tolerance"] for x in rows if x["verdict"] == "keep"}
+    return path, rows, finished, site
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("name")
+    ap.add_argument("dir", type=File, help="the page's database as exported: choices/")
+    a = ap.parse_args()
+    spec = run.load(a.name)
+    path, rows, finished, site = write(spec, a.dir)
     for route in spec["routes"]:
         mine = [x for x in rows if x["route"] == route]
         fitted = sum(x["verdict"] == "keep" and x["tolerance"] == finished[x["id"]]["fit_tolerance"] for x in mine)

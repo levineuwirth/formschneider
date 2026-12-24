@@ -3,7 +3,6 @@ ornament-only route keeps, which the model is never asked to draw."""
 
 from fontTools.ttLib import TTFont
 
-from fonts import SPECTRAL
 from glyph import bounds, outline
 from paths import Path
 

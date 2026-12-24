@@ -19,7 +19,7 @@ from paths import fmt, parse
 from prepare import otsu
 from raster import bare_svg, ink, iou, rasterize
 from simplify import simplify
-from trace import trace
+from potrace import trace
 
 SET = File(os.environ.get(
     "FORMSCHNEIDER_SITE_SET",
@@ -124,10 +124,10 @@ def test_trace_recovers_a_drawn_initial():
 @pytest.mark.skipif(not SET.is_dir(), reason="levineuwirth.org's set not found")
 def test_cuts_are_drawn_in_over_the_sites_span():
     # The set keeps no rule for its moments; ours, by where each cut starts,
-    # stays within 0.08 s of its every one.
+    # stays within 0.07 s of its every one (lib/initial.py says so too).
     for c in "ADFGLNOQTX":
         path, box = glyph(EBGI, c)
         ours = re.findall(r"--t:([0-9.]+)s", initial_svg(path, box, "credit"))
         theirs = re.findall(r"--t:([0-9.]+)s", (SET / f"{c}.svg").read_text())
         assert len(ours) == len(theirs)
-        assert max(abs(float(a) - float(b)) for a, b in zip(ours, theirs)) <= 0.08, c
+        assert max(abs(float(a) - float(b)) for a, b in zip(ours, theirs)) <= 0.07 + 1e-9, c

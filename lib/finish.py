@@ -25,7 +25,7 @@ from paths import Path, fmt
 from prepare import Prep, box_for, otsu, prepare
 from raster import bare_svg, deviation, edge, ink, iou, rasterize
 from simplify import simplify
-from trace import Cut, trace
+from potrace import Cut, trace
 
 FINISH = dict(width=2048, median=3, speck=20, tolerance=2)
 BUDGET = 17996  # EB Garamond Initials' F, the home page's: path data in bytes

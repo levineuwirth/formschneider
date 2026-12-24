@@ -34,6 +34,10 @@ one by one, and as the ink that fills them (`lib/initial.py`; the
 site's `MARKS.md` §2.6 is the contract). `tests/test_cut.py` holds the
 code to EB Garamond Initials' ten letters exactly as the site has them.
 
+Nothing here writes a set yet. A run ends in initials judged one by one
+(see Judging), several to a letter; the step that picks one for each
+capital and writes `F.svg` and its siblings waits for the matched run.
+
 ## Calibration
 
 `make calibrate` draws EB Garamond Initials' A, F and O as pictures at
@@ -52,8 +56,10 @@ Wikimedia Commons, recorded with their sources and licenses in
 rinceau at low resolution and in photographs of a page, criblé, dense
 hatching and a black ground.
 
-Traced as they are, real scans cost 4 to 60 times the budget. Most of
-that is the wobble of a printed edge, which potrace follows faithfully.
+Traced as they are, the six scans of 639 px or more cost 4 to 62 times
+the budget; the three of 519 px or less, with few pixels for an edge to
+wobble over, cost 0.7 to 1.2. Most of the cost is that wobble of a
+printed edge, which potrace follows faithfully.
 So the cut refits each contour with fewer curves within a tolerance
 (`lib/simplify.py`). Fidelity is measured as deviation, the 95th
 percentile of distance between the trace's outline and the scan's in
@@ -148,7 +154,6 @@ bin/generate pilot-openai        # plan only: what would be sent, and its inputs
 bin/generate pilot-openai --go --limit 4   # send four (keys from .env); stops at an error
 bin/finish pilot-openai          # put back, cut, measure: out/runs/pilot-openai/finished/
 bin/archive pilot-openai         # pictures, inputs and record in one checked archive
-bin/curate pilot-openai          # a curation page to publish: keep or reject each, judge each set
 ```
 
 Finishing also reports, for each ornament-only initial, how the model's own
@@ -169,6 +174,43 @@ run.
 `runs/smoke-openai` is the first picture: one request of 2026-10-30, made
 before the runner existed, its record written afterwards from the note kept
 with it.
+
+## Judging
+
+What the author decides is made on two pages and kept in git beside the
+record.
+
+```sh
+bin/curate pilot-openai          # a curation page to publish: keep or reject each, judge each set
+bin/verdicts pilot-openai DIR    # its decisions into runs/pilot-openai/verdicts.jsonl
+bin/sweep pilot-openai           # every picture refit at each tolerance on the fit's ladder
+bin/compare pilot-openai         # a page of the kept initials over budget, at each tolerance up to the fitted one
+bin/choices pilot-openai DIR     # its choices into runs/pilot-openai/choices.jsonl
+```
+
+`bin/curate` sets every finished initial as the dropcap of a paragraph
+from the site, at the site's size and with its drawing-in, beside Keep
+and Reject, and asks of each route whether it reads as one set. A kept
+initial that is over the budget at the fixed finishing's tolerance is
+then cut at each looser tolerance on the ladder (2, 3, 4, 5, 6, 8) up to
+the tightest that fits, by `bin/sweep`, with how far each refit moves the
+outline; `bin/compare` shows those versions in place and enlarged, and the
+author keeps the initial at one of them, the fitted one or a tighter one
+over budget where smoothing damaged the drawing, or finds it no longer a
+keeper. `bin/choices` prints which initials the site would take, each at
+its tolerance.
+
+Each page is published as an artifact and keeps the decisions in that
+artifact's database, which only its owner can write: `verdicts/<id>` and
+`sets/<route>` for the curation page, `choices/<id>` for the comparison
+page. `bin/verdicts` and `bin/choices` take them as files, one JSON
+document per id in a folder named for its collection
+(`DIR/verdicts/<id>.json`); reading them out of the database into that
+shape is not scripted here. Both check every document against the record
+before writing anything (a verdict for every saved picture and for no
+other, a choice for every kept initial over budget at a tolerance its
+page showed), and write a sorted file, so the same decisions are always
+the same bytes.
 
 ## Running
 

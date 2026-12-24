@@ -5,7 +5,6 @@ import sys
 from pathlib import Path as File
 
 import numpy as np
-import pytest
 
 sys.path.insert(0, str(File(__file__).resolve().parent.parent / "lib"))
 from glyph import glyph

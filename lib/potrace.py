@@ -1,5 +1,7 @@
 """Raster to outlines through potrace: one color by threshold, traced, and
-the curves brought back into the initial's box."""
+the curves brought back into the initial's box. Named for the program it
+wraps: lib/ is on the scripts' path, where a module named trace would stand
+in front of the standard library's."""
 
 import re
 import subprocess

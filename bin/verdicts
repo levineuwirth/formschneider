@@ -14,6 +14,7 @@ at), so the same decisions always write the same file.
 Usage: verdicts NAME DIR
 """
 
+import argparse
 import json
 import sys
 from pathlib import Path as File
@@ -30,10 +31,9 @@ def docs(folder: File) -> dict[str, dict]:
     return {f.stem: json.loads(f.read_text()) for f in sorted(folder.glob("*.json"))}
 
 
-def main() -> None:
-    spec = run.load(sys.argv[1])
-    src = File(sys.argv[2])
-    saved = {r["id"]: r for r in run.saved(spec)}
+def write(spec: dict, src: File, root: File = ROOT) -> tuple[File, list[dict]]:
+    """The decisions exported to `src`, checked and written beside the record."""
+    saved = {r["id"]: r for r in run.saved(spec, root)}
     verdicts, sets = docs(src / "verdicts"), docs(src / "sets")
     if stray := sorted(set(verdicts) - set(saved)):
         sys.exit(f"verdicts on pictures the record has not saved: {', '.join(stray)}")
@@ -54,13 +54,23 @@ def main() -> None:
         s = sets[k]
         lines.append({"kind": "set", "route": k, "judgment": s["judgment"],
                       "note": s.get("note", ""), "at": s["at"]})
-    out = ROOT / "runs" / spec["name"] / "verdicts.jsonl"
+    out = root / "runs" / spec["name"] / "verdicts.jsonl"
     out.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in lines))
+    return out, lines
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("name")
+    ap.add_argument("dir", type=File, help="the page's database as exported: verdicts/ and sets/")
+    a = ap.parse_args()
+    spec = run.load(a.name)
+    out, lines = write(spec, a.dir)
+    judged = {x["route"]: x["judgment"] for x in lines if x["kind"] == "set"}
     for route in spec["routes"]:
         mine = [x for x in lines if x["kind"] == "initial" and x["route"] == route]
         kept = sum(x["verdict"] == "keep" for x in mine)
-        judged = sets.get(route, {}).get("judgment", "not judged")
-        print(f"{route}: {kept} of {len(mine)} kept; as a set: {judged}")
+        print(f"{route}: {kept} of {len(mine)} kept; as a set: {judged.get(route, 'not judged')}")
     print(out)
 
 

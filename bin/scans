@@ -44,7 +44,7 @@ from bench import contact, table
 from finish import BUDGET, EVAL, FINISH, Traced, fidelity, threshold
 from prepare import Prep, box_for, otsu, prepare
 from raster import bare_svg, edge, rasterize
-from trace import Cut, trace
+from potrace import Cut, trace
 
 PREPS = dict(width=(None, 2048), median=(0, 3))
 CUTS = dict(speck=(2, 20, 100), tolerance=(0, 1, 2, 3))

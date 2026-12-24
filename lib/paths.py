@@ -63,9 +63,3 @@ def fmt(path: Path) -> str:
             out.append(op + " ".join(f"{_n(x)},{_n(y)}" for x, y in pts))
         out.append("Z")
     return "".join(out)
-
-
-def bounds(sub: list[Seg]) -> tuple[float, float, float, float]:
-    xs = [x for _, pts in sub for x, _ in pts]
-    ys = [y for _, pts in sub for _, y in pts]
-    return min(xs), min(ys), max(xs), max(ys)

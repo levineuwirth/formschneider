@@ -76,18 +76,14 @@ def tolerances(given: str) -> list:
     return [int(t) if t.is_integer() else t for t in sorted(asked)]
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("name")
-    ap.add_argument("--tolerance", default=",".join(f"{t:g}" for t in LADDER))
-    a = ap.parse_args()
-    tols = tolerances(a.tolerance)
-    spec = run.load(a.name)
-    out = ROOT / "out" / "runs" / spec["name"]
+def sweep_run(spec: dict, tols: list, root: File = ROOT, log=print) -> list[dict]:
+    """Every saved picture of the run cut at each tolerance, written and
+    measured; the rows, one per picture and tolerance."""
+    out = root / "out" / "runs" / spec["name"]
     sweep = out / "sweep"
-    verdicts = run.verdicts(spec)
+    verdicts = run.verdicts(spec, root)
     rows, cuts = [], {}
-    saved = sorted(run.saved(spec), key=lambda r: r["id"])
+    saved = sorted(run.saved(spec, root), key=lambda r: r["id"])
     for n, r in enumerate(saved, 1):
         _, cut, letter = run.cuts(out, r)
         box = cut.box
@@ -105,7 +101,7 @@ def main() -> None:
                          "px99": round(max(mv["out99"], mv["in99"]) * px, 2),
                          "pxmax": round(max(mv["outmax"], mv["inmax"]) * px, 2)})
             cuts[r["id"], t] = (path, box)
-        print(f"{n}/{len(saved)} {r['id']}", file=sys.stderr)
+        log(f"{n}/{len(saved)} {r['id']}")
     (sweep / "measures.json").write_text(json.dumps(rows, indent=1))
     (sweep / "table.md").write_text(table(rows, [
         ("id", "{id}"), ("verdict", "{verdict}"), ("tol", "{tolerance:g}"),
@@ -126,6 +122,16 @@ def main() -> None:
         sheet.append((o["id"], cells))
     if sheet:
         contact(sheet, cell=ENLARGED).save(sweep / "sheet.png")
+    return rows
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("name")
+    ap.add_argument("--tolerance", default=",".join(f"{t:g}" for t in LADDER))
+    a = ap.parse_args()
+    tols = tolerances(a.tolerance)
+    rows = sweep_run(run.load(a.name), tols, log=lambda line: print(line, file=sys.stderr))
     for route in sorted({r["route"] for r in rows}):
         for t in tols:
             mine = [r for r in rows if r["route"] == route and r["tolerance"] == t]

@@ -10,12 +10,18 @@ from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path as File
 
+import re
+
 import pytest
+from PIL import Image, ImageDraw
 
 ROOT = File(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "lib"))
 import run
+from canvas import png
+from finish import BUDGET, FINISH, LADDER
 from fonts import EBGI, SPECTRAL
+from model import Result
 from test_generate import SPEC, fake_adapter, quiet
 
 pytestmark = pytest.mark.skipif(not (File(EBGI).exists() and File(SPECTRAL.format(weight="SemiBold")).exists()),
@@ -86,3 +92,128 @@ def test_a_picture_or_an_input_that_is_not_the_recorded_one_is_not_packed(made):
     with pytest.raises(SystemExit, match="not the one the record says was made"):
         archive.pack(spec, root)
     assert not (root / "runs/t/archives.json").exists()
+
+
+def busy_then_plain(model, **params):
+    """The first picture a ground of small squares, far over the budget
+    whatever the refit; every one after it EB Garamond Initials' F."""
+    plain, n = fake_adapter(model, **params), []
+
+    def draw(req):
+        n.append(req)
+        if len(n) > 1:
+            return plain(req)
+        pic = Image.new("L", (1024, 1024), 255)
+        d = ImageDraw.Draw(pic)
+        for x in range(24, 1000, 24):
+            for y in range(24, 1000, 24):
+                d.rectangle((x, y, x + 13, y + 13), 0)
+        return Result(png(pic), request_id="req_busy", seconds=0.0)
+    return draw
+
+
+def export(folder: File, kind: str, docs: dict) -> File:
+    """A page's database as exported: KIND/ID.json."""
+    (folder / kind).mkdir(parents=True, exist_ok=True)
+    for f in (folder / kind).glob("*.json"):
+        f.unlink()
+    for i, d in docs.items():
+        (folder / kind / f"{i}.json").write_text(json.dumps(d))
+    return folder
+
+
+@pytest.fixture
+def judged(tmp_path):
+    """A run of two whole Fs, the first over the budget and the second
+    within it, finished."""
+    (tmp_path / "runs" / "t").mkdir(parents=True)
+    (tmp_path / "runs" / "t" / "spec.toml").write_text(SPEC)
+    spec = run.load("t", tmp_path)
+    spec["letters"], spec["routes"] = "F", ["whole"]
+    run.execute(spec, {"fake": busy_then_plain}, go=True, root=tmp_path, log=quiet)
+    rows = {r["id"]: r for r in run.finish(spec, tmp_path)}
+    over, within = "whole-ebgi-F-01", "whole-ebgi-F-02"
+    assert rows[over]["path_bytes"] > BUDGET >= rows[within]["path_bytes"]
+    return spec, tmp_path, rows, over, within
+
+
+AT = "2026-12-24T00:00:00.000Z"
+
+
+def test_the_curation_page_holds_every_initial_and_its_decisions_come_back_the_same(judged):
+    spec, root, rows, over, within = judged
+    page, n = script("curate").page(spec, root)
+    assert n == 2 and not re.findall(r"__[A-Z_]+__", page)
+    assert all(f'"id": "{i}"' in page for i in rows) and "const Bench" in page and "Whole initials" in page
+
+    verdicts = script("verdicts")
+    src = export(root / "export", "verdicts", {over: {"verdict": "keep", "at": AT}, within: {"verdict": "keep", "at": AT}})
+    export(src, "sets", {"whole": {"judgment": "partly", "note": "one is all squares", "at": AT}})
+    out, lines = verdicts.write(spec, src, root)
+    assert [x["kind"] for x in lines] == ["initial", "initial", "set"] and lines[0]["id"] == over
+    first = out.read_bytes()
+    verdicts.write(spec, src, root)
+    assert out.read_bytes() == first                                    # the same decisions, the same file
+    assert run.verdicts(spec, root) == {over: "keep", within: "keep"}
+
+    refused = [
+        ({over: {"verdict": "keep", "at": AT}}, None, "have no verdict"),
+        ({over: {"verdict": "keep", "at": AT}, within: {"verdict": "keep", "at": AT},
+          "whole-ebgi-F-09": {"verdict": "keep", "at": AT}}, None, "has not saved"),
+        ({over: {"verdict": "maybe", "at": AT}, within: {"verdict": "keep", "at": AT}}, None, "neither keep nor reject"),
+        (None, {"ornament": {"judgment": "yes", "at": AT}}, "routes the run does not have"),
+        (None, {"whole": {"judgment": "fine", "at": AT}}, "neither yes, partly nor no"),
+    ]
+    good = {over: {"verdict": "keep", "at": AT}, within: {"verdict": "keep", "at": AT}}
+    for vs, sets, why in refused:
+        export(src, "verdicts", vs or good)
+        export(src, "sets", sets or {})
+        with pytest.raises(SystemExit, match=why):
+            verdicts.write(spec, src, root)
+    assert out.read_bytes() == first                                    # a refusal writes nothing
+
+
+def test_the_sweeps_cut_at_a_tolerance_is_finishings_and_the_choices_come_back(judged):
+    spec, root, rows, over, within = judged
+    out = root / "out/runs/t"
+    src = export(root / "export", "verdicts", {over: {"verdict": "keep", "at": AT}, within: {"verdict": "keep", "at": AT}})
+    script("verdicts").write(spec, export(src, "sets", {}), root)
+
+    sweep = script("sweep")
+    assert sweep.tolerances("3.0,8,2.5") == [2, 2.5, 3, 8]                 # the ladder's whole numbers, and the fixed one
+    swept = sweep.sweep_run(spec, sweep.tolerances(",".join(map(str, LADDER))), root, log=quiet)
+    assert len(swept) == 2 * len(LADDER) and {r["verdict"] for r in swept} == {"keep"}
+    for i, m in rows.items():
+        fixed, fit = FINISH["tolerance"], m["fit_tolerance"]
+        assert (out / f"sweep/t{fixed}/{i}.svg").read_bytes() == (out / f"finished/{i}.svg").read_bytes()
+        assert (out / f"sweep/t{fit}/{i}.svg").read_bytes() == (out / f"finished/fitted/{i}.svg").read_bytes()
+
+    compare = script("compare")
+    page, items = compare.page(spec, root)
+    fit = rows[over]["fit_tolerance"]
+    assert [x["id"] for x in items] == [over]                              # only what was kept and is over budget
+    assert [v["t"] for v in items[0]["versions"]] == [t for t in LADDER if t <= fit]
+    assert not re.findall(r"__[A-Z_]+__", page) and f"All at tolerance {FINISH['tolerance']}<" in page
+    stale = json.loads((out / "sweep/measures.json").read_text())
+    (out / "sweep/measures.json").write_text(json.dumps([r | {"path_bytes": r["path_bytes"] + 1} for r in stale]))
+    with pytest.raises(SystemExit, match="not of this finishing"):
+        compare.page(spec, root)
+
+    choices = script("choices")
+    export(src, "choices", {over: {"verdict": "keep", "tolerance": fit, "at": AT}})
+    path, chosen, _, site = choices.write(spec, src, root)
+    assert [(x["id"], x["tolerance"]) for x in chosen] == [(over, fit)]
+    assert site == {over: fit, within: FINISH["tolerance"]}                # the site's set: each kept one at its tolerance
+    first = path.read_bytes()
+    for docs, why in (({}, "have no choice"),
+                      ({over: {"verdict": "keep", "tolerance": fit, "at": AT},
+                        within: {"verdict": "keep", "tolerance": 2, "at": AT}}, "not kept or not over budget"),
+                      ({over: {"verdict": "keep", "tolerance": 7, "at": AT}}, "not a tolerance the page showed"),
+                      ({over: {"verdict": "reject", "tolerance": fit, "at": AT}}, "yet names a tolerance"),
+                      ({over: {"verdict": "perhaps", "tolerance": None, "at": AT}}, "neither kept nor dropped")):
+        export(src, "choices", docs)
+        with pytest.raises(SystemExit, match=why):
+            choices.write(spec, src, root)
+    assert path.read_bytes() == first
+    export(src, "choices", {over: {"verdict": "reject", "tolerance": None, "at": AT}})
+    assert choices.write(spec, src, root)[3] == {within: FINISH["tolerance"]}

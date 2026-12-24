@@ -10,6 +10,7 @@ sheet.png; prints the measures as a markdown table.
 Usage: finish NAME
 """
 
+import argparse
 import sys
 from pathlib import Path as File
 
@@ -20,7 +21,9 @@ from bench import table
 
 
 def main() -> None:
-    rows = run.finish(run.load(sys.argv[1]))
+    ap = argparse.ArgumentParser()
+    ap.add_argument("name")
+    rows = run.finish(run.load(ap.parse_args().name))
     print(table(rows, [("id", "{id}"), ("path KB", "{path_bytes:,}"), ("× budget", "{budget:.2f}"),
                        ("edge", "{edge:,}"), ("B/edge", "{per_edge:.2f}"),
                        ("strays", "{strays:.1f}"), ("lost", "{lost:.1f}"),
