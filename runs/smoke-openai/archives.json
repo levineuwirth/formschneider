@@ -1,0 +1,11 @@
+[
+ {
+  "name": "smoke-openai-2026-12-24.tar",
+  "bytes": 1986560,
+  "sha256": "c7ff194e7032a9692bfc68d8b219eed90a0f5910486115842098f78adddb06c7",
+  "files": 4,
+  "copies": [
+   "the author's storage box, formschneider/smoke-openai-2026-12-24.tar; checksum compared there 2026-12-24"
+  ]
+ }
+]
