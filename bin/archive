@@ -5,15 +5,20 @@ checksum into git.
 Every file is first checked against the record: each saved picture
 against its checksum, each kept input against the checksum that names it.
 The archive (out/archives/NAME-DATE.tar) holds records.jsonl, spec.toml,
-images/, inputs/sha256/ and manifest.json, every file's checksum. It is
-built the same way every time (sorted, no owners, no times), so the same
-run packs to the same bytes. runs/NAME/archives.json, in git, records
-each archive's name, size and checksum, and where copies are kept, which
-the author adds.
+images/, inputs/sha256/ (with the endpoints' schemas a request names) and
+manifest.json, every file's checksum. It is built the same way every time
+(sorted, no owners, no times), so the same run packs to the same bytes.
+runs/NAME/archives.json, in git, records each archive's name, size and
+checksum, and where copies are kept, which the author adds.
+
+A run packed again unchanged is the archive it already has: its entry, and
+the copies written into it, stay as they are. A run that has changed since
+gets a new archive beside the old, never in its place.
 
 Usage: archive NAME
 """
 
+import argparse
 import datetime
 import hashlib
 import io
@@ -31,12 +36,12 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def main() -> None:
-    spec = run.load(sys.argv[1])
-    src, out = ROOT / "runs" / spec["name"], ROOT / "out" / "runs" / spec["name"]
+def gather(spec: dict, root: File) -> dict[str, bytes]:
+    """The run's files by their names in the archive, each checked."""
+    src, out = root / "runs" / spec["name"], root / "out" / "runs" / spec["name"]
     files = {"records.jsonl": (src / "records.jsonl").read_bytes(),
              "spec.toml": (src / "spec.toml").read_bytes()}
-    for r in run.requests(spec).values():
+    for r in run.requests(spec, root).values():
         if r["state"] != "saved":
             continue
         data = (out / r["output"]["file"]).read_bytes()
@@ -44,31 +49,57 @@ def main() -> None:
             sys.exit(f"{r['id']}: the picture is not the one recorded; nothing packed")
         files[r["output"]["file"]] = data
         i = r["inputs"]
-        for digest in [*i["refs"].values(), i.get("canvas"), i.get("editable")]:
+        kept = [(d, "png") for d in [*i["refs"].values(), i.get("canvas"), i.get("editable")]]
+        kept += [(d, "json") for d in (r.get("schema") or {}).values()]
+        for digest, kind in kept:
             if digest:
-                data = (out / "inputs" / "sha256" / f"{digest}.png").read_bytes()
+                data = (out / "inputs" / "sha256" / f"{digest}.{kind}").read_bytes()
                 if sha(data) != digest:
                     sys.exit(f"input {digest[:12]}… is not the one sent; nothing packed")
-                files[f"inputs/sha256/{digest}.png"] = data
+                files[f"inputs/sha256/{digest}.{kind}"] = data
     files["manifest.json"] = json.dumps({n: sha(d) for n, d in sorted(files.items())},
                                         indent=1).encode()
+    return files
+
+
+def tar(spec: dict, files: dict[str, bytes]) -> bytes:
     buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w", format=tarfile.PAX_FORMAT) as tar:
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.PAX_FORMAT) as t:
         for name, data in sorted(files.items()):
             info = tarfile.TarInfo(f"{spec['name']}/{name}")
             info.size, info.mode, info.mtime = len(data), 0o644, 0
-            tar.addfile(info, io.BytesIO(data))
-    data = buf.getvalue()
-    name = f"{spec['name']}-{datetime.date.today().isoformat()}.tar"
-    (ROOT / "out" / "archives").mkdir(parents=True, exist_ok=True)
-    (ROOT / "out" / "archives" / name).write_bytes(data)
-    log = src / "archives.json"
+            t.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def pack(spec: dict, root: File = ROOT, today: datetime.date | None = None) -> tuple[dict, bool]:
+    """Pack the run; its entry in archives.json, and whether it is new."""
+    files = gather(spec, root)
+    data = tar(spec, files)
+    log = root / "runs" / spec["name"] / "archives.json"
     entries = json.loads(log.read_text()) if log.exists() else []
-    entries = [e for e in entries if e["name"] != name] + [
-        {"name": name, "bytes": len(data), "sha256": sha(data), "files": len(files),
-         "copies": []}]
-    log.write_text(json.dumps(entries, indent=1) + "\n")
-    print(f"{name}: {len(files)} files, {len(data) / 1e6:.1f} MB, sha256 {sha(data)}")
+    (root / "out" / "archives").mkdir(parents=True, exist_ok=True)
+    if same := [e for e in entries if e["sha256"] == sha(data)]:
+        (root / "out" / "archives" / same[0]["name"]).write_bytes(data)
+        return same[0], False
+    stem = f"{spec['name']}-{(today or datetime.date.today()).isoformat()}"
+    taken = {e["name"] for e in entries}
+    name = next(n for n in (f"{stem}.tar", *(f"{stem}-{i}.tar" for i in range(2, 1000)))
+                if n not in taken)
+    (root / "out" / "archives" / name).write_bytes(data)
+    entry = {"name": name, "bytes": len(data), "sha256": sha(data), "files": len(files),
+             "copies": []}
+    log.write_text(json.dumps(entries + [entry], indent=1) + "\n")
+    return entry, True
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("name")
+    a = ap.parse_args()
+    e, new = pack(run.load(a.name))
+    print(f"{e['name']}: {e['files']} files, {e['bytes'] / 1e6:.1f} MB, sha256 {e['sha256']}"
+          + ("" if new else "; unchanged since it was packed, its entry kept"))
 
 
 if __name__ == "__main__":

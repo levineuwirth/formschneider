@@ -7,7 +7,9 @@ kept letter. runs/NAME/records.jsonl (in git) is an append-only log of
 events, each naming its request:
 
   sent      before the request goes out, flushed to disk: what is sent
-            (prompt, settings, a checksum of every input), the terms, when
+            (prompt, settings, a checksum of every input), the spec file's
+            checksum, the endpoint's own schema that day where the provider
+            publishes one (fal), the terms, when
   returned  as soon as the provider answers, before the picture is touched:
             request id, usage, time taken, the returned bytes' checksum
   saved     the picture written to out/ and read back
@@ -15,7 +17,8 @@ events, each naming its request:
             followed a returned picture failed: allowlisted fields only
             (model.error_fields), never the message
   unknown   the request failed with no answer from the provider (a timeout,
-            a lost connection): whether it was done, and billed, is unknown
+            a lost connection), or was taken and its result could not be
+            read or fetched: whether it was done, and billed, is unknown
   abandoned the author's decision about a request whose outcome is unknown,
             sent and never heard of or ended in a timeout (--abandon)
 
@@ -73,8 +76,9 @@ class Job:
 
 
 def load(name: str, root: File = ROOT) -> dict:
-    spec = tomllib.loads((root / "runs" / name / "spec.toml").read_text())
-    spec["name"] = name
+    data = (root / "runs" / name / "spec.toml").read_bytes()
+    spec = tomllib.loads(data.decode())
+    spec["name"], spec["sha256"] = name, _sha(data)   # the file as read: it goes into every request's record
     return spec
 
 
@@ -121,9 +125,12 @@ def _sha(data: bytes) -> str:
 
 def _keep(out: File, img: Image.Image) -> str:
     """Keep an input under its checksum, as the bytes that are sent."""
-    data = png(img)
+    return _keep_bytes(out, png(img), "png")
+
+
+def _keep_bytes(out: File, data: bytes, kind: str) -> str:
     digest = _sha(data)
-    f = out / "inputs" / "sha256" / f"{digest}.png"
+    f = out / "inputs" / "sha256" / f"{digest}.{kind}"
     if not f.exists():
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_bytes(data)
@@ -137,13 +144,20 @@ def _kept(out: File, digest: str) -> Image.Image:
     return Image.open(f)
 
 
-def _code() -> dict:
-    """Which code made the request: the commit, whether the tree had changes
-    not in it, and the versions of the providers' client libraries."""
+# what makes a request, beside the spec: a change in any of these not in the commit is `dirty`
+_CODE = ("lib", "bin", "pyproject.toml", "uv.lock", "fonts.json")
+
+
+def _code(spec: dict, repo: File = ROOT) -> dict:
+    """Which code made the request: the commit, whether the code or the
+    run's spec had changes not in it, and the versions of the providers'
+    client libraries. A file git does not track yet counts as a change: a
+    new run's spec is one when it is first sent. The run's record does not:
+    it changes with every request and says nothing of the code."""
     from importlib import metadata
 
     def git(*a):
-        r = subprocess.run(["git", *a], cwd=ROOT, capture_output=True, text=True)
+        r = subprocess.run(["git", *a], cwd=repo, capture_output=True, text=True)
         return r.stdout.strip() if r.returncode == 0 else None
     packages = {}
     for p in ("openai", "fal-client", "httpx"):
@@ -151,7 +165,8 @@ def _code() -> dict:
             packages[p] = metadata.version(p)
         except metadata.PackageNotFoundError:
             pass
-    status = git("status", "--porcelain", "--untracked-files=no")
+    status = git("status", "--porcelain", "--untracked-files=all", "--",
+                 *_CODE, f"runs/{spec['name']}/spec.toml")
     return {"commit": git("rev-parse", "HEAD"), "dirty": None if status is None else bool(status),
             "packages": packages}
 
@@ -164,10 +179,15 @@ _TOKENS = {"text_input": ("input_tokens_details", "text_tokens"),
 
 
 def usd(usage: dict | None, rates: dict | None, per_unit: float | None = None) -> float | None:
-    """What a request cost by its usage at the prices the spec records: USD
-    per million tokens (`rates`, OpenAI's usage), or USD per billable unit
-    (`per_unit`, the units fal reports for a request). None when the usage
-    or the price is missing, or a kind of token used has no rate."""
+    """What a request cost: the endpoint's own figure where its answer gives
+    one (fal's Nano Banana reports its list price), else its usage at the
+    prices the spec records: USD per million tokens (`rates`, OpenAI's
+    usage), or USD per billable unit (`per_unit`, the units fal reports for
+    a request). None when the usage or the price is missing, or a kind of
+    token used has no rate."""
+    cost = ((usage or {}).get("reported") or {}).get("cost")
+    if isinstance(cost, (int, float)) and not isinstance(cost, bool):
+        return round(float(cost), 6)
     if usage and per_unit is not None and usage.get("billable_units") is not None:
         try:
             return round(float(usage["billable_units"]) * per_unit, 6)
@@ -204,9 +224,10 @@ def request(spec: dict, job: Job, refs: list) -> tuple[Request, Layout | None]:
                             width=round(box[1] * size[0] / size[1]))
     prompt = spec["prompt"][job.route].format(letter=job.letter)
     # a model that takes few images takes the first references, the canvas
-    # counting as one; a seed follows from the job, so a retry repeats it
+    # counting as one; a seed follows from the run and the job, so a retry
+    # repeats it and another run's job of the same id does not
     room = m.get("max_images", 1 + len(refs))
-    seed = zlib.crc32(job.id.encode()) & 0x7FFFFFFF if m.get("seeded") else None
+    seed = (zlib.crc32(f"{spec['name']}/{job.id}".encode()) & 0x7FFFFFFF) if m.get("seeded") else None
     if job.route == "whole":
         return Request(prompt, size, refs=refs[:room], seed=seed), None
     canvas, editable, lay = letter_canvas(path, box, size, k["grow"], fill)
@@ -230,9 +251,12 @@ def _reconcile(spec: dict, root: File, out: File) -> None:
 
 def execute(spec: dict, adapters: dict, go: bool = False, limit: int | None = None,
             abandon: bool = False, root: File = ROOT, out: File | None = None,
-            log=print) -> list[Job]:
+            log=print, schemas: dict | None = None) -> list[Job]:
     """Make the run's outstanding requests, or, without go, only say what
-    they would be and write their inputs out for looking at."""
+    they would be and write their inputs out for looking at. `schemas` is
+    each (provider, model)'s endpoints with their schemas as read today,
+    where a provider publishes them: kept with the inputs, and named in
+    each request's record."""
     if limit is not None and limit < 0:
         raise SystemExit(f"--limit must be 0 or more, not {limit}")
     out = out or root / "out" / "runs" / spec["name"]
@@ -270,8 +294,10 @@ def execute(spec: dict, adapters: dict, go: bool = False, limit: int | None = No
         log("planned only; nothing was sent (--go sends)")
         return todo
     (out / "images").mkdir(exist_ok=True)
-    callers, code = {}, _code()
+    callers, code = {}, _code(spec)
     crop = spec.get("finish", {}).get("crop")
+    described = {k: {path: _keep_bytes(out, data, "json") for path, data in v.items()}
+                 for k, v in (schemas or {}).items()}
     for j in todo:
         m = _model(spec, j)
         if (j.provider, j.model) not in callers:
@@ -286,8 +312,10 @@ def execute(spec: dict, adapters: dict, go: bool = False, limit: int | None = No
                        "block": list(lay.block), "box": list(lay.box),
                        **({"fill": True} if spec["letter"].get("fill") else {})}
         key = uuid.uuid4().hex
-        _log(spec, root, "sent", key, id=j.id, **asdict(j), run=spec["name"], prompt=req.prompt,
+        _log(spec, root, "sent", key, id=j.id, **asdict(j), run=spec["name"],
+             spec_sha256=spec.get("sha256"), idiom=spec.get("idiom"), prompt=req.prompt,
              size=list(req.size), params=m.get("params", {}), inputs=inputs,
+             schema=described.get((j.provider, j.model)),
              terms=m.get("terms"), est_usd=m.get("est_usd"), usd_per_mtok=m.get("usd_per_mtok"),
              usd_per_unit=m.get("usd_per_unit"),
              seed=req.seed, code=code,
@@ -378,6 +406,26 @@ def letter_outline(out: File, r: dict, box: tuple[int, int]) -> Path | None:
     return [[(op, tuple((x * kx, y * ky) for x, y in pts)) for op, pts in sub] for sub in path]
 
 
+def tools() -> dict:
+    """What the cut was made with: the versions of the packages that read,
+    measure and refit a picture, and of the two programs from the system.
+    uv.lock, in git, pins the packages; nothing pins the programs."""
+    import platform
+    from importlib import metadata
+
+    def said(*cmd):
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True)
+        except OSError:
+            return None
+        return r.stdout.splitlines()[0].strip() if r.returncode == 0 and r.stdout else None
+
+    return {"python": platform.python_version(),
+            **{p: metadata.version(p) for p in ("pillow", "numpy", "scipy", "fonttools")},
+            "potrace": said("potrace", "--version"),
+            "rsvg-convert": said("rsvg-convert", "--version")}
+
+
 def finish(spec: dict, root: File = ROOT, out: File | None = None) -> list[dict]:
     """Every picture the run has made, through the fixed finishing: the
     letter put back (ornament route) from the inputs kept when it was sent,
@@ -385,7 +433,8 @@ def finish(spec: dict, root: File = ROOT, out: File | None = None) -> list[dict]
     and laid out on a contact sheet; and cut again fitted to the budget
     (finished/fitted/), with the tolerance the fit took. Everything comes
     from the record and the files it names, checked; nothing from the spec
-    as it is now."""
+    as it is now. What it was cut with goes beside the measures
+    (finished/tools.json)."""
     out = out or root / "out" / "runs" / spec["name"]
     (out / "finished").mkdir(parents=True, exist_ok=True)
     rows, cells = [], {}
@@ -412,6 +461,7 @@ def finish(spec: dict, root: File = ROOT, out: File | None = None) -> list[dict]
              rasterize(bare_svg(path, box), 600)))
     rows.sort(key=lambda row: row["id"])
     (out / "finished" / "measures.json").write_text(json.dumps(rows, indent=1))
+    (out / "finished" / "tools.json").write_text(json.dumps(tools(), indent=1) + "\n")
     if cells:
         contact([(c, cells[c]) for c in sorted(cells)], cell=200).save(out / "finished" / "sheet.png")
     return rows

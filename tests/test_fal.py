@@ -14,7 +14,7 @@ from PIL import Image
 sys.path.insert(0, str(File(__file__).resolve().parent.parent / "lib"))
 import run
 from canvas import png
-from fal_images import ENDPOINTS, FalError, FalImages, FalLost, check
+from fal_images import ENDPOINTS, SCHEMA, FalError, FalImages, FalLost, check, check_schema, describe
 from model import NotSent, Request, Result, error_fields
 from test_generate import SPEC, fake_adapter, quiet, saved
 
@@ -155,7 +155,8 @@ def test_an_error_keeps_its_status_and_type_and_not_its_message():
     answer = lambda r: httpx.Response(500, json={"detail": "acct-42 broke", "error_type": "runner_server_error"})
     with pytest.raises(FalError) as e:
         fal("alibaba/qwen-image-3/edit", Queue(result=answer))(Request("p", (6, 4), refs=[REF]))
-    assert error_fields(e.value) == {"class": "FalError", "status": 500, "request_id": "r-1",
+    # the request was taken and ran: the status is the fetch's, not the request's
+    assert error_fields(e.value) == {"class": "FalError", "result_status": 500, "request_id": "r-1",
                                      "type": "runner_server_error"}
 
 
@@ -182,6 +183,104 @@ def test_a_request_taken_and_lost_is_recorded_with_its_id():
         fal(model, Queue(picture=lambda r: httpx.Response(404)))(req)
     with pytest.raises(FalLost):                                        # an answer with no picture in it
         fal(model, Queue(result=lambda r: httpx.Response(200, json={"images": []})))(req)
+
+
+def test_an_answer_that_cannot_be_read_is_a_request_lost_with_its_id():
+    req = Request("p", (6, 4), refs=[REF])
+    model = "alibaba/qwen-image-3/edit"
+    taken = {"request_id": "r-1", "status_url": f"{QUEUED}/status", "response_url": QUEUED}
+    page = lambda r: httpx.Response(200, content=b"<html>")
+    cases = [
+        # the submission's answer is not JSON, or names no request: the id is in its headers, if anywhere
+        ("r-h", Queue(post=lambda r: httpx.Response(200, headers={"x-fal-request-id": "r-h"}, content=b"<html>"))),
+        (None, Queue(post=lambda r: httpx.Response(200, json={"queue_position": 0}))),
+        # taken, and then an answer of another shape
+        ("r-1", Queue(post=lambda r: httpx.Response(200, json={k: taken[k] for k in ("request_id", "response_url")}))),
+        ("r-1", Queue(status=page)),
+        ("r-1", Queue(result=page)),
+    ]
+    for rid, q in cases:
+        with pytest.raises(FalLost) as e:
+            fal(model, q)(req)
+        fields = error_fields(e.value)
+        assert "status" not in fields and fields.get("request_id") == rid
+        assert sum(r.method == "POST" for r in q.seen) == 1
+
+
+def test_what_the_endpoint_says_a_request_cost_is_kept_and_prices_it():
+    told = {"input_tokens": 1800, "output_text_tokens": 0, "output_image_tokens": 1290, "cost": 0.0531,
+            "note": "acct-42"}
+    answer = lambda r: httpx.Response(200, headers={"x-fal-billable-units": "0.0531"}, json={
+        "usage": told, "images": [{"url": PIC, "width": 8, "height": 8}]})
+    res = fal("google/nano-banana-2.1/edit", Queue(result=answer))(Request("p", (6, 4), refs=[REF]))
+    assert res.usage["reported"] == {k: v for k, v in told.items() if k != "note"}    # numbers only
+    assert run.usd(res.usage, None, 1.0) == pytest.approx(0.0531)
+    assert run.usd(res.usage, None, None) == pytest.approx(0.0531)          # its own figure, whatever the spec holds
+    plain = fal("alibaba/qwen-image-3/edit", Queue())(Request("p", (6, 4), refs=[REF]))
+    assert "reported" not in plain.usage and run.usd(plain.usage, None, 0.04) == pytest.approx(0.04)
+
+
+def schema(name: str, **props) -> dict:
+    """An endpoint's schema in the shape fal publishes."""
+    return {"openapi": "3.0.4", "components": {"schemas": {
+        "QueueStatus": {"properties": {}},
+        f"{name}Input": {"properties": {"prompt": {"type": "string"}, **props}},
+        f"{name}Output": {"properties": {}}}}}
+
+
+QWEN = schema("QwenImage3Edit", image_urls={"type": "array"}, seed={"anyOf": [{"type": "integer"}, {"type": "null"}]},
+              image_size={"anyOf": [{"$ref": "#/components/schemas/ImageSize"}, {"enum": ["square"]}]},
+              output_format={"type": "string", "enum": ["jpeg", "png"], "default": "png"},
+              enable_prompt_expansion={"type": "boolean", "default": True},
+              num_images={"type": "integer", "default": 1})
+
+
+def test_an_endpoints_schema_is_read_without_the_key_and_the_same_schema_is_the_same_bytes():
+    seen = []
+
+    def answer(request):
+        seen.append(request)
+        body = json.dumps(QWEN if len(seen) == 1 else dict(reversed(QWEN.items())))
+        return httpx.Response(200, content=body)
+    client = httpx.Client(transport=httpx.MockTransport(answer))
+    first = describe("alibaba/qwen-image-3/edit", client)
+    assert list(first) == ["alibaba/qwen-image-3/edit"]
+    assert str(seen[0].url) == f"{SCHEMA}?endpoint_id=alibaba%2Fqwen-image-3%2Fedit"
+    assert "authorization" not in seen[0].headers
+    assert describe("alibaba/qwen-image-3/edit", client) == first        # key order does not matter
+    assert list(describe("fal-ai/ideogram/v3", client)) == ["fal-ai/ideogram/v3", "fal-ai/ideogram/v3/edit"]
+    down = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(503)))
+    with pytest.raises(SystemExit, match="nothing was sent"):
+        describe("alibaba/qwen-image-3/edit", down)
+
+
+def test_a_specs_settings_are_held_to_the_schema_read_that_day():
+    model = "alibaba/qwen-image-3/edit"
+    kept = {model: json.dumps(QWEN).encode()}
+    fine = {"model": model, "seeded": True, "params": {"output_format": "png", "num_images": 1}}
+    check_schema(fine, kept)
+    for params, why in (({"negative_prompt": ""}, "takes no negative_prompt"),       # an input it does not have
+                        ({"output_format": "webp"}, "not one of")):                  # a value it does not list
+        with pytest.raises(SystemExit, match=why):
+            check_schema(fine | {"params": params}, kept)
+    # what the adapter itself sends must be there too: here the endpoint has dropped its seed
+    unseeded = {k: v for k, v in QWEN["components"]["schemas"]["QwenImage3EditInput"]["properties"].items()
+                if k != "seed"}
+    with pytest.raises(SystemExit, match="takes no seed"):
+        check_schema(fine, {model: json.dumps(schema("QwenImage3Edit", **unseeded)).encode()})
+    few = QWEN["components"]["schemas"]["QwenImage3EditInput"]["properties"] | {"image_urls": {"maxItems": 2}}
+    with pytest.raises(SystemExit, match="2 images at most"):
+        check_schema(fine, {model: json.dumps(schema("QwenImage3Edit", **few)).encode()})
+    with pytest.raises(SystemExit, match="not of the shape"):
+        check_schema(fine, {model: b"{}"})
+    # a canvas goes elsewhere with a mask: both endpoints must take every setting
+    ideo = {"image_urls": {}, "seed": {}, "rendering_speed": {"enum": ["TURBO", "QUALITY"]}}
+    both = {"fal-ai/ideogram/v3": json.dumps(schema("IdeogramV3", image_size={}, negative_prompt={}, **ideo)).encode(),
+            "fal-ai/ideogram/v3/edit": json.dumps(schema("IdeogramV3Edit", image_url={}, mask_url={}, **ideo)).encode()}
+    m = {"model": "fal-ai/ideogram/v3", "seeded": True, "params": {"rendering_speed": "QUALITY"}}
+    check_schema(m, both)
+    with pytest.raises(SystemExit, match="v3/edit: takes no negative_prompt"):
+        check_schema(m | {"params": {"negative_prompt": ""}}, both)
 
 
 def test_reading_is_tried_again_since_it_costs_nothing():
@@ -260,6 +359,55 @@ def test_a_request_that_never_left_is_a_failure_and_not_an_unknown(small):
         run.execute(spec, {"fake": unsent}, go=True, root=root, log=quiet)
     assert [e["event"] for e in run.events(spec, root)] == ["sent", "failed"]
     assert run.execute(spec, {"fake": fake_adapter}, go=True, root=root, log=quiet)  # no --abandon needed
+
+
+def test_a_result_that_cannot_be_fetched_waits_for_the_author(small):
+    spec, root = small
+    spec["routes"] = ["whole"]
+    broken = lambda r: httpx.Response(502, json={"detail": "acct-42", "error_type": "bad_gateway"})
+    with pytest.raises(FalError):
+        run.execute(spec, {"fake": lambda model, **p: fal("alibaba/qwen-image-3/edit", Queue(result=broken))},
+                    go=True, root=root, log=quiet)
+    sent, lost = run.events(spec, root)
+    # fal took it and ran it: done, likely billed, and not to be asked for again unseen
+    assert lost["event"] == "unknown"
+    assert lost["error"] == {"class": "FalError", "result_status": 502, "request_id": "r-1", "type": "bad_gateway"}
+    with pytest.raises(SystemExit, match="--abandon"):
+        run.execute(spec, {"fake": fake_adapter}, go=True, root=root, log=quiet)
+    assert run.execute(spec, {"fake": fake_adapter}, go=True, abandon=True, root=root, log=quiet)
+
+
+def test_a_seed_is_the_runs_and_the_jobs_so_two_runs_do_not_repeat_each_other(small):
+    spec, root = small
+    spec["model"][0]["seeded"] = True
+    job = run.plan(spec)[0]
+    here, _ = run.request(spec, job, [])
+    there, _ = run.request(spec | {"name": "another"}, job, [])
+    assert here.seed != there.seed and 0 <= here.seed < 2 ** 31
+    # the pilot and the matched run share job ids, models, prompts and inputs: not their seeds
+    seeds = {}
+    for name in ("matched-rinceau", "pilot-fal"):
+        s = run.load(name)
+        refs = run.references(run.EBGI, s["refs"]["letters"])
+        seeds[name] = {j.id: run.request(s, j, refs)[0].seed for j in run.plan(s)
+                       if run._model(s, j).get("seeded")}
+    shared = seeds["matched-rinceau"].keys() & seeds["pilot-fal"].keys()
+    assert shared and all(seeds["matched-rinceau"][i] != seeds["pilot-fal"][i] for i in shared)
+
+
+def test_a_request_names_its_spec_its_idiom_and_the_schema_read_that_day(small):
+    spec, root = small
+    spec["routes"] = ["whole"]
+    spec["idiom"] = "rinceau"
+    kept = json.dumps(QWEN, sort_keys=True).encode()
+    run.execute(spec, {"fake": fake_adapter}, go=True, root=root, log=quiet,
+                schemas={("fake", "ebgi-2026-10-30"): {"owner/app": kept}})
+    (rec,) = saved(spec, root)
+    import hashlib
+    assert rec["spec_sha256"] == hashlib.sha256((root / "runs/t/spec.toml").read_bytes()).hexdigest()
+    assert rec["idiom"] == "rinceau"
+    assert rec["schema"] == {"owner/app": hashlib.sha256(kept).hexdigest()}
+    assert (root / "out/runs/t/inputs/sha256" / f"{rec['schema']['owner/app']}.json").read_bytes() == kept
 
 
 def test_a_picture_is_named_for_what_it_is_and_finished_all_the_same(small):

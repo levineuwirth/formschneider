@@ -29,6 +29,6 @@ jobs:
       # EB Garamond Initials from CTAN, Spectral from the Google Fonts revision
       # the site pins, each checked against fonts.json
       - name: Fonts
-        run: uv run bin/fonts
+        run: uv run --locked bin/fonts
       - name: Tests
         run: make test

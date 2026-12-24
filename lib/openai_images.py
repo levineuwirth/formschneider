@@ -8,7 +8,9 @@ where the model may draw, and the docs say the model may not follow its
 exact shape, which is why canvas.put_back restores the letter afterwards.
 
 The client never retries on its own: a retry is another request, billed,
-and the runner counts and records every request it makes.
+and the runner counts and records every request it makes. An answer that
+cannot be read is a request done, and likely billed: it is raised as Lost
+with the request id, which is in the answer's headers.
 """
 
 import base64
@@ -18,7 +20,7 @@ import numpy as np
 from PIL import Image
 
 from canvas import png
-from model import Request, Result
+from model import Lost, Request, Result
 
 
 def mask_png(editable: np.ndarray) -> bytes:
@@ -46,10 +48,15 @@ class OpenAIImages:
             if req.editable is not None:
                 args["mask"] = ("mask.png", mask_png(req.editable), "image/png")
             raw = self.client.images.with_raw_response.edit(image=images, **args)
-        r = raw.parse()
+        rid = raw.headers.get("x-request-id")
+        try:
+            r = raw.parse()
+            picture = base64.b64decode(r.data[0].b64_json)
+        except Exception as e:
+            raise Lost(f"OpenAI's answer could not be read: {type(e).__name__}", rid) from e
         return Result(
-            png=base64.b64decode(r.data[0].b64_json),
-            request_id=raw.headers.get("x-request-id"),
+            png=picture,
+            request_id=rid,
             seconds=round(time.time() - t0, 1),
             usage=r.usage.model_dump() if getattr(r, "usage", None) else None,
             meta={k: v for k, v in {"revised_prompt": getattr(r.data[0], "revised_prompt", None),

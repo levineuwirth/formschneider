@@ -10,7 +10,12 @@ first (every route and letter before a second attempt), recording each
 before it goes out and stopping at the first error. A request that was
 sent and never heard of again stops the run until the author has checked
 the provider's usage and passes --abandon, which records that decision;
-so does one that ended in a timeout or a lost connection.
+so does one that ended in a timeout or a lost connection, or that the
+provider took and whose result could not be read or fetched.
+
+fal's endpoints have no dated versions, so with --go each one's public
+schema is read first (no key, no cost), the spec's settings are held to
+it, and it is kept with the run's inputs and named in every request.
 
 Usage: uv run --extra openai --extra fal bin/generate NAME [--go] [--limit N] [--abandon]
 """
@@ -59,7 +64,13 @@ def main() -> None:
     # every key before the first request, so a run does not stop for one partway
     if a.go and (missing := [KEYS[p] for p in sorted(providers) if not os.environ.get(KEYS[p])]):
         sys.exit(f"not in .env or the environment: {', '.join(missing)}")
-    run.execute(spec, ADAPTERS, go=a.go, limit=a.limit, abandon=a.abandon)
+    schemas = {}
+    if a.go and "fal" in providers:
+        from fal_images import check_schema, describe
+        for m in (m for m in spec["model"] if m["provider"] == "fal"):
+            schemas["fal", m["model"]] = describe(m["model"])
+            check_schema(m, schemas["fal", m["model"]])
+    run.execute(spec, ADAPTERS, go=a.go, limit=a.limit, abandon=a.abandon, schemas=schemas)
 
 
 if __name__ == "__main__":

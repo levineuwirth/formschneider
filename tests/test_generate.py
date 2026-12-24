@@ -20,7 +20,7 @@ from canvas import letter_canvas, png, put_back
 from fonts import EBGI, SPECTRAL
 from glyph import glyph
 from letter import capital
-from model import Request, Result
+from model import Lost, Request, Result
 from model import error_fields as model_error_fields
 from openai_images import OpenAIImages
 from raster import bare_svg, rasterize
@@ -113,6 +113,18 @@ def test_openai_generates_without_inputs_and_edits_with_them():
     assert [name for name, _, _ in kw["image"]] == ["canvas.png", "ref-D.png"]
     alpha = np.asarray(Image.open(__import__("io").BytesIO(kw["mask"][1])))[..., 3]
     assert (alpha[editable] == 0).all() and (alpha[~editable] == 255).all()
+
+
+def test_an_openai_answer_that_cannot_be_read_is_lost_with_its_request_id():
+    class Garbled(FakeImages):
+        def _reply(self):
+            def parse():
+                raise ValueError("not JSON")
+            return SimpleNamespace(headers={"x-request-id": "req_fake"}, parse=parse)
+    with pytest.raises(Lost) as e:
+        OpenAIImages("gpt-image-test", client=SimpleNamespace(images=Garbled()))(Request("p", (1024, 1024)))
+    # answered, so done and likely billed: no status, and the id to look it up by
+    assert model_error_fields(e.value) == {"class": "Lost", "request_id": "req_fake"}
 
 
 def fake_adapter(model, **params):
@@ -400,6 +412,45 @@ def test_a_request_records_its_code_seed_rates_and_cost(spec):
     assert rec["seed"] is None and len(rec["code"]["commit"]) == 40
     assert isinstance(rec["code"]["dirty"], bool) and "packages" in rec["code"]
     assert run.usd({"output_tokens_details": {"text_tokens": 5}}, {"image_output": 30}) is None
+
+
+def test_dirty_reads_the_code_and_the_runs_spec_and_never_its_record(tmp_path):
+    import subprocess
+
+    def git(*a):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *a],
+                       cwd=tmp_path, check=True, capture_output=True)
+    for f in ("lib/a.py", "bin/b", "runs/t/spec.toml", "runs/t/records.jsonl", "runs/u/spec.toml", "pyproject.toml"):
+        (tmp_path / f).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / f).write_text("x\n")
+    git("init", "-q")
+    git("add", ".")
+    git("commit", "-q", "-m", "a")
+    dirty = lambda name="t": run._code({"name": name}, tmp_path)["dirty"]
+    assert len(run._code({"name": "t"}, tmp_path)["commit"]) == 40 and dirty() is False
+    (tmp_path / "runs/t/records.jsonl").write_text("x\ny\n")      # every request changes it
+    (tmp_path / "runs/u/spec.toml").write_text("y\n")              # another run's spec
+    (tmp_path / "notes.txt").write_text("x\n")
+    assert dirty() is False
+    (tmp_path / "runs/new").mkdir()
+    (tmp_path / "runs/new/spec.toml").write_text("x\n")            # a new run's spec, not yet in git
+    assert dirty("new") is True and dirty() is False and dirty("u") is True
+    (tmp_path / "lib/c.py").write_text("x\n")                      # new code, not yet in git
+    assert dirty() is True
+    (tmp_path / "lib/c.py").unlink()
+    (tmp_path / "runs/t/spec.toml").write_text("y\n")
+    assert dirty() is True
+
+
+def test_finishing_says_what_it_cut_with(spec):
+    spec, root = spec
+    spec["routes"], spec["letters"], spec["attempts"] = ["whole"], "F", 1
+    run.execute(spec, {"fake": fake_adapter}, go=True, root=root, log=quiet)
+    run.finish(spec, root)
+    told = json.loads((root / "out/runs/t/finished/tools.json").read_text())
+    assert set(told) == {"python", "pillow", "numpy", "scipy", "fonttools", "potrace", "rsvg-convert"}
+    assert told["potrace"].startswith("potrace ") and "rsvg-convert" in told["rsvg-convert"]
+    assert all(isinstance(v, str) and v for v in told.values())
 
 
 def test_the_credit_reads_as_words():

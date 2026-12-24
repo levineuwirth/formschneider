@@ -75,37 +75,48 @@ measured on a picture before anything is traced.
 
 A run is a directory under `runs/`. `spec.toml` says what is asked of
 which models: letters, attempts, routes, sizes, prompts, references, and
-the kept letter. Models are named by their dated snapshot, so every
-request in a run goes to the same one. `records.jsonl` is an append-only
-log of each request's events:
+the kept letter. OpenAI's model is named by its dated snapshot, so every
+request in a run goes to the same one. fal's endpoints have no dated
+versions: with `--go` each one's public schema, which holds every input's
+default, is read first, the spec's settings are held to it, and it is kept
+with the run's inputs; the spec sends the defaults that bear on the
+picture, so they do not move with the endpoint. `records.jsonl` is an
+append-only log of each request's events:
 
 - **sent:** written to disk before the request goes out, with the prompt,
-  the settings, the seed (null for a model that takes none), a checksum of
-  every input, the terms, the prices the spec records, the commit and
-  client libraries that sent it (and whether the tree had changes not
-  committed), and the time;
-- **returned:** the request id, usage, its cost at those prices where a
-  model is priced by the token, and the checksum of what came back,
-  written before the picture is touched;
+  the settings, the seed (from the run's name and the job, so a retry
+  repeats it and another run does not; null for a model that takes none),
+  a checksum of every input, of the spec file and of each schema read,
+  the idiom, the terms, the prices the spec records, the commit and client
+  libraries that sent it (and whether the code or the run's spec had
+  changes not committed), and the time;
+- **returned:** the request id, usage, its cost (the endpoint's own figure
+  where it gives one, else the usage at those prices), and the checksum of
+  what came back, written before the picture is touched;
 - **saved:** the picture written and read back;
-- **failed:** the provider answered with an error: its class, status,
-  request id and provider code, but never its message, which can name an
-  account;
-- **unknown:** no answer at all (a timeout, a lost connection), so
-  whether the request was done, and billed, is unknown.
+- **failed:** the provider answered the request with an error: its class,
+  status, request id and provider code, but never its message, which can
+  name an account;
+- **unknown:** no answer at all (a timeout, a lost connection), or a
+  request the provider took whose result could not be read or fetched, so
+  whether it was done, and billed, is unknown.
 
 The client never retries on its own, so every request is on record before
 it can cost anything, and none is repeated silently. A request that was
 sent and never heard of again, or whose outcome is unknown, stops the run
-until the author has checked the provider's usage and passes `--abandon`. Requests go out breadth
-first, so `--limit` samples every route and letter. Both files are in git.
+until the author has checked the provider's usage and passes `--abandon`.
+Requests go out breadth first, so `--limit` samples every route and
+letter. Both files are in git.
 The pictures, and every input under its checksum, go to `out/runs/NAME/`.
 Finishing reads only the record and the files it names, checked, so
 editing the spec after a run cannot change what the run's pictures are
-finished with. `bin/archive` packs a run's pictures and kept inputs with
-its record into one archive, built the same way every time, and writes
-its checksum to `runs/NAME/archives.json`, so any copy kept elsewhere can
-be checked against git.
+finished with, and it writes the versions of what it cut with to
+`finished/tools.json`. `bin/archive` packs a run's pictures and kept
+inputs with its record into one archive, built the same way every time,
+and writes its checksum to `runs/NAME/archives.json`, so any copy kept
+elsewhere can be checked against git; where the copies are is the
+author's to write into that file, and packing an unchanged run again
+leaves it as it is.
 
 - **Ornament only:** Spectral SemiBold's capital is set in its block on a
   canvas of the provider's size, and the model may draw everywhere but the
@@ -147,10 +158,13 @@ ring outside the halo the model inked, which shows as a dark band once the
 kept letter is put back), `drift` (how far the model moved the letter, in
 units) and `stretch` (for a model that chose its own size). In the OpenAI
 pilot, with a mask, the model kept the A where it was and redrew the O
-smaller and off center. A model's cost is recorded with each request: by
-its usage at `usd_per_mtok` (OpenAI) or by the billable units fal reports
-at `usd_per_unit`. `runs/pilot-fal` tries each fal model once per route
-before the matched run.
+smaller and off center. Since 2026-11-11 a model's cost is recorded with
+each request: the endpoint's own figure where its answer gives one, else
+its usage at `usd_per_mtok` (OpenAI) or the billable units fal reports at
+`usd_per_unit`. The 48 requests of `pilot-openai`, made before that, carry
+their usage and no cost; at the same rates they come to $5.05.
+`runs/pilot-fal` tries each fal model once per route before the matched
+run.
 
 `runs/smoke-openai` is the first picture: one request of 2026-10-30, made
 before the runner existed, its record written afterwards from the note kept
@@ -158,8 +172,9 @@ with it.
 
 ## Running
 
-Python 3.12 or later through [uv](https://docs.astral.sh/uv/), with
-`potrace` and `rsvg-convert` from the system. The fonts come from the
+Python 3.12 or later through [uv](https://docs.astral.sh/uv/), at the
+package versions `uv.lock` holds, with `potrace` and `rsvg-convert` from
+the system. The fonts come from the
 sources `fonts.json` records, checked against its checksums: EB Garamond
 Initials from CTAN, and Spectral from the Google Fonts revision
 levineuwirth.org pins, so the kept letter is the one the site sets.

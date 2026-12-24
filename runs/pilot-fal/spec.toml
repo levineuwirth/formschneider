@@ -38,7 +38,10 @@ model = "google/nano-banana-2.1/edit"   # released 2026-10-06; Gemini; no mask
 name = "nanobanana21"
 sizes = [[1024, 1024], [1536, 1024]]    # sent as 1:1 and 3:2 at 1K, about 1 MP
 seeded = true
-params = { resolution = "1K", output_format = "png" }
+# thinking_level, safety_tolerance and limit_generations are the endpoint's
+# defaults by its schema of 2026-12-24, sent so they are on record and stay
+# as they were if the endpoint's defaults change
+params = { resolution = "1K", output_format = "png", thinking_level = "medium", safety_tolerance = "4", limit_generations = true }
 # billed by tokens: $0.044 for a 1K edit with two inputs, by fal's page; a
 # guess for seven. The billing record is the truth.
 est_usd = 0.06
@@ -51,7 +54,8 @@ provider = "fal"
 model = "blackforestlabs/flux-3/edit-image"   # no mask; takes no seed
 name = "flux3"
 sizes = [[1024, 1024], [1536, 1024]]    # sent as 1:1 and 3:2 at 1k, about 1 MP
-params = { resolution = "1k", output_format = "png", enable_prompt_expansion = false }
+# safety_tolerance is the endpoint's default by its schema of 2026-12-24, sent so it is on record
+params = { resolution = "1k", output_format = "png", enable_prompt_expansion = false, safety_tolerance = 2 }
 est_usd = 0.048             # flat at 1 MP, whatever the number of references
 usd_per_unit = 0.048        # fal's pricing page: per megapixel. Unconfirmed until pilot-fal
 terms = "Through fal.ai (fal.ai/terms): commercial use per the model's page, as of 2026-11-03."
@@ -61,8 +65,10 @@ provider = "fal"
 model = "bytedance/seedream/v5/pro/edit"   # no mask; takes no seed
 name = "seedream5"
 sizes = [[1024, 1024], [1536, 1024]]
-# its prompt optimization has no off setting; "standard" is the default
-params = { output_format = "png", watermark = false, num_images = 1 }
+# its prompt optimization has no off setting; "standard" is the default,
+# as an opaque background and the safety checker are (its schema of
+# 2026-12-24): all three sent so they are on record
+params = { output_format = "png", watermark = false, num_images = 1, enhance_prompt_mode = "standard", background = "opaque", enable_safety_checker = true }
 est_usd = 0.095             # $0.0675 up to 1536 x 1536 + $0.0045 per input after the first ("tentative")
 usd_per_unit = 0.0675       # fal's pricing page: per unit. Unconfirmed until pilot-fal
 terms = "Through fal.ai (fal.ai/terms): commercial use per the model's page, as of 2026-11-03."
@@ -74,7 +80,9 @@ name = "qwen3"
 sizes = [[1024, 1024], [1536, 1024]]
 max_images = 3              # the endpoint's limit: D, G, L; or the canvas with D and G
 seeded = true
-params = { enable_prompt_expansion = false, output_format = "png", num_images = 1 }
+# no negative prompt and the safety checker on are the endpoint's defaults
+# (its schema of 2026-12-24), sent so they are on record
+params = { enable_prompt_expansion = false, output_format = "png", num_images = 1, negative_prompt = "", enable_safety_checker = true }
 est_usd = 0.075             # fal's pages disagree: $0.04 at 1K or $0.075
 usd_per_unit = 0.04         # not on fal's pricing page; its own page: $0.04 an image at 1K,
                             # so a unit taken for an image. Unconfirmed until pilot-fal
@@ -86,7 +94,10 @@ model = "fal-ai/ideogram/v3"            # with a canvas, fal-ai/ideogram/v3/edit
 name = "ideogram3"
 sizes = [[1024, 1024], [1536, 1024]]
 seeded = true
-params = { rendering_speed = "QUALITY", enable_prompt_expansion = false, num_images = 1 }
+# the safety checker on is the default (its schema of 2026-12-24), sent so
+# it is on record. Its negative prompt, empty by default, cannot be: the
+# edit endpoint, where the ornament route goes, has no such input
+params = { rendering_speed = "QUALITY", enable_prompt_expansion = false, num_images = 1, enable_safety_checker = true }
 est_usd = 0.09
 usd_per_unit = 0.09         # not on fal's pricing page; its own page: $0.09 an image at QUALITY,
                             # so a unit taken for an image. Unconfirmed until pilot-fal

@@ -16,7 +16,16 @@ fallback is another endpoint fal thinks equivalent, and nothing in the
 answer would say that one had been used.
 
 fal's endpoints have no dated snapshots, so the date in the record is all
-that says which version of a model answered.
+that says which version of a model answered. What can be kept is the
+endpoint's own description of itself that day: `describe` reads its public
+schema (no key, no cost), which holds every input's default, and the runner
+keeps it under its checksum with each request; `check_schema` holds a
+spec's settings to it before anything is sent.
+
+Once fal has taken a request, nothing that goes wrong here says it was not
+done: every such failure is FalLost, with the request id. That includes an
+error on fetching a finished request's result, whose status is kept as
+`result_status` and not as the request's own.
 """
 
 import hashlib
@@ -32,9 +41,10 @@ import numpy as np
 from PIL import Image
 
 from canvas import png
-from model import NotSent, Request, Result
+from model import Lost, NotSent, Request, Result
 
 QUEUE = "https://queue.fal.run"
+SCHEMA = "https://fal.ai/api/openapi/queue/openapi.json"  # ?endpoint_id=: public, read without a key
 KEPT = 7 * 24 * 3600  # seconds fal holds its files; left unset, they are public and kept forever
 
 
@@ -72,9 +82,13 @@ def check(m: dict, refs: int) -> None:
 
 class FalError(Exception):
     """fal answered with an error. Its type goes in the record; its message,
-    which can name an account, only to the terminal."""
+    which can name an account, only to the terminal. With `result`, the
+    answer was to fetching a finished request's result: the request was
+    taken and ran, so its status is not the request's own and the outcome
+    is unknown."""
 
-    def __init__(self, response: httpx.Response, request_id: str | None = None):
+    def __init__(self, response: httpx.Response, request_id: str | None = None,
+                 result: bool = False):
         try:
             answer = response.json()
         except ValueError:
@@ -83,20 +97,81 @@ class FalError(Exception):
         kind = answer.get("error_type") or answer.get("type") if isinstance(answer, dict) else None
         if not kind and isinstance(detail, list) and detail and isinstance(detail[0], dict):
             kind = detail[0].get("type")
-        self.status_code = response.status_code
+        if result:
+            self.result_status = response.status_code
+        else:
+            self.status_code = response.status_code
         self.request_id = request_id or response.headers.get("x-fal-request-id")
         self.body = {"type": kind} if kind else None
         super().__init__(f"fal answered {response.status_code}: {detail}")
 
 
-class FalLost(Exception):
+class FalLost(Lost):
     """fal took the request and what became of it is unknown here. It has no
     status, so the runner records the outcome as unknown, with the request
     id to look it up by: fal keeps results by that id for 90 days."""
 
-    def __init__(self, why: str, request_id: str):
-        self.request_id = request_id
-        super().__init__(f"{why} (fal request {request_id})")
+
+def describe(model: str, client=None) -> dict[str, bytes]:
+    """Each endpoint a model's requests may go to (its own, and where a
+    canvas goes with a mask) with its public schema as fal gives it today,
+    its keys sorted so the same schema is the same bytes."""
+    e = ENDPOINTS[model]
+    client = client or httpx.Client(timeout=60.0)
+    out = {}
+    for path in filter(None, (model, e.inpaint)):
+        try:
+            r = client.get(SCHEMA, params={"endpoint_id": path})
+            r.raise_for_status()
+            out[path] = json.dumps(r.json(), sort_keys=True, ensure_ascii=False).encode()
+        except (httpx.HTTPError, ValueError) as err:
+            raise SystemExit(f"{path}: fal's schema could not be read ({type(err).__name__}); "
+                             "nothing was sent") from err
+    return out
+
+
+def _inputs(schema: bytes) -> dict:
+    """An endpoint's inputs by name, from its schema."""
+    parts = json.loads(schema)["components"]["schemas"]
+    (name,) = [k for k in parts if k.endswith("Input")]
+    return parts[name]["properties"]
+
+
+def _allowed(prop: dict) -> list | None:
+    """The values an input may take, when its schema lists them."""
+    for p in (prop, *prop.get("anyOf", [])):
+        if "enum" in p:
+            return p["enum"]
+        if "const" in p:
+            return [p["const"]]
+    return None
+
+
+def check_schema(m: dict, schemas: dict[str, bytes]) -> None:
+    """A spec's model against the schemas its requests will meet: every
+    setting it sends must be an input of each endpoint and, where the schema
+    lists an input's values, one of them; so must what the adapter itself
+    sends, and the number of images it may send."""
+    e = ENDPOINTS[m["model"]]
+    for path, schema in schemas.items():
+        try:
+            props = _inputs(schema)
+        except (KeyError, ValueError, TypeError) as err:
+            raise SystemExit(f"{path}: fal's schema is not of the shape this adapter reads") from err
+        own = ["prompt", "image_urls"] + (["seed"] if m.get("seeded") else [])
+        if path == e.inpaint:
+            own += ["image_url", "mask_url"]
+        else:
+            own.append("aspect_ratio" if e.sizing == "aspect" else "image_size")
+        if missing := sorted(k for k in [*m.get("params", {}), *own] if k not in props):
+            raise SystemExit(f"{path}: takes no {', '.join(missing)} (fal's schema, read today)")
+        for k, v in m.get("params", {}).items():
+            allowed = _allowed(props[k])
+            if allowed is not None and v not in allowed:
+                raise SystemExit(f"{path}: {k} = {v!r} is not one of {allowed}")
+        most = props["image_urls"].get("maxItems")
+        if most is not None and most < e.max_images:
+            raise SystemExit(f"{path}: takes {most} images at most, not the {e.max_images} this adapter holds")
 
 
 def mask_png(editable: np.ndarray) -> bytes:
@@ -176,8 +251,22 @@ class FalImages:
             "X-Fal-Object-Lifecycle-Preference": json.dumps({"expiration_duration_seconds": KEPT})})
         if not sent.is_success:
             raise FalError(sent)
-        job = sent.json()
-        rid = job["request_id"]
+        try:
+            job = sent.json()
+            rid = job["request_id"]
+        except (ValueError, KeyError, TypeError) as e:
+            raise FalLost(f"fal took the request and its answer could not be read: {type(e).__name__}",
+                          sent.headers.get("x-fal-request-id")) from e
+        try:
+            return self._await(path, job, rid, sent, t0, auth)
+        except (FalError, FalLost):
+            raise
+        except Exception as e:  # taken, so never a plain failure: the id goes with it
+            raise FalLost(f"fal's answer could not be read: {type(e).__name__}", rid) from e
+
+    def _await(self, path: str, job: dict, rid: str, sent: httpx.Response, t0: float,
+               auth: dict) -> Result:
+        """A request fal has taken, waited for and fetched."""
         # the queue's own URLs: built from the endpoint's path they answer 405;
         # and the key goes only to the queue
         for url in (job["status_url"], job["response_url"]):
@@ -196,7 +285,7 @@ class FalImages:
             status = polled.json()
         done = self._get(job["response_url"], rid, headers=auth)
         if not done.is_success:
-            raise FalError(done, rid)
+            raise FalError(done, rid, result=True)
         try:
             answer = done.json()
             image = answer["images"][0]
@@ -206,8 +295,14 @@ class FalImages:
             raise FalLost(f"its picture could not be read: {type(e).__name__}", rid) from e
         units = next((r.headers["x-fal-billable-units"] for r in (done, sent)
                       if "x-fal-billable-units" in r.headers), None)
+        # what the endpoint itself says the request used and cost, where it
+        # says (Nano Banana: tokens, and its list price): numbers only
+        told = answer.get("usage") if isinstance(answer.get("usage"), dict) else {}
+        reported = {k: v for k, v in told.items()
+                    if isinstance(v, (int, float)) and not isinstance(v, bool)}
         usage = {"billable_units": units,
-                 "inference_time": (status.get("metrics") or {}).get("inference_time")}
+                 "inference_time": (status.get("metrics") or {}).get("inference_time"),
+                 "reported": reported or None}
         meta = {"endpoint": path, "seed": answer.get("seed"),
                 "has_nsfw_concepts": answer.get("has_nsfw_concepts"),
                 **{k: image.get(k) for k in ("width", "height", "content_type", "file_size")}}
