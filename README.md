@@ -142,6 +142,14 @@ leaves it as it is.
   `[finish] crop = "ink"` (the matched run, recorded with each request),
   a whole initial is first cut to its ink, as the ornament route is cut to
   its block: the pilot's whole initials left about 5% white on every side.
+  The cut takes as ink what is strictly darker than the gray level that
+  best splits the picture (Otsu's). A pixel at the level itself could as
+  well be ink, and on the three pilots' 72 pictures that one gray level in
+  255 moves a cut's path data by 0.7% at the median and 1.8% at most, as
+  often down as up; it takes three cuts across the budget and changes the
+  fitted tolerance of six. The rule stays as it was fixed (2026-12-24), and
+  the budget's line is no finer than that: an initial within about 2% of
+  it takes its fitted tolerance by chance.
 - **Providers:** OpenAI directly, and through fal.ai the endpoints
   `lib/fal_images.py` knows, each with its own way of taking images and a
   size. fal's queue is called over plain HTTP, refusing its retries and its

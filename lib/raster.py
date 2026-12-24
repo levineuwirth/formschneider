@@ -43,10 +43,15 @@ def ink(img: Image.Image, level: float = 0.5, inclusive: bool = False) -> np.nda
     (the crop to a whole initial's ink, the model's own letter in
     registration) it is Otsu's class itself, the level included
     (`inclusive`). The two differ by the pixels at exactly the level: a few
-    hundred of four million in a model's picture, and enough to move every
-    cut made so far, so neither is changed to the other here. A picture of
-    two grays only has no pixel strictly below the level, and so no ink for
-    the cut, which finishing refuses (finish.traced)."""
+    hundred of four million in a model's picture. Measured on the 72
+    pictures made by 2026-12-24, the inclusive sense moves every cut's path
+    data (0.7% at the median, 1.8% at most, as often down as up), takes
+    three across the budget and changes the fitted tolerance of six, all of
+    them initials the author had kept at the tolerance they had. So the
+    author ruled that day that the cut keeps the sense it was fixed with,
+    and neither is to be changed to the other. A picture of two grays only
+    has no pixel strictly below the level, and so no ink for the cut, which
+    finishing refuses (finish.traced)."""
     a = np.asarray(img)
     return a <= round(level * 255) if inclusive else a < level * 255
 
