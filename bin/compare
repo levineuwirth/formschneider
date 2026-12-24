@@ -25,21 +25,16 @@ from pathlib import Path as File
 ROOT = File(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "lib"))
 import run
-from finish import BUDGET, FINISH, LADDER
-from specimens import ROUTES, TEXT, page as fill
+from finish import BUDGET, DISPLAY_PX, FINISH, LADDER
+from specimens import TEXT, page as fill, routes
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("name")
-    ap.add_argument("--title")
-    a = ap.parse_args()
-    spec = run.load(a.name)
-    out = ROOT / "out" / "runs" / spec["name"]
+def page(spec: dict, root: File = ROOT, title: str | None = None) -> tuple[str, list]:
+    """The run's comparison page, and the initials it holds with their versions."""
+    out = root / "out" / "runs" / spec["name"]
     finished = {m["id"]: m for m in json.loads((out / "finished" / "measures.json").read_text())}
     sweep = {(m["id"], m["tolerance"]): m for m in json.loads((out / "sweep" / "measures.json").read_text())}
-    verdicts = [json.loads(x) for x in (ROOT / "runs" / spec["name"] / "verdicts.jsonl").read_text().splitlines()]
-    kept = sorted(x["id"] for x in verdicts if x["kind"] == "initial" and x["verdict"] == "keep")
+    kept = sorted(i for i, v in run.verdicts(spec, root, must=True).items() if v == "keep")
     base = FINISH["tolerance"]
     items = []
     for i in kept:
@@ -57,23 +52,33 @@ def main() -> None:
                              "svg": (out / "sweep" / f"t{t:g}" / f"{i}.svg").read_text()})
         items.append({"id": i, "route": m["route"], "letter": m["letter"], "attempt": m["attempt"],
                       "fit": fit, "fits": m["fit_path_bytes"] <= BUDGET, "versions": versions})
-    items.sort(key=lambda x: ([r["key"] for r in ROUTES].index(x["route"]), x["letter"], x["attempt"]))
+    items.sort(key=lambda x: (run.ROUTES.index(x["route"]), x["letter"], x["attempt"]))
     letters = sorted({x["letter"] for x in items})
-    title = a.title or f"{spec['name']} fitted cuts"
+    title = title or f"{spec['name']} fitted cuts"
     lede = (f"The {len(items)} initials you kept that are over budget at tolerance {base}, the trial's, "
             f"each shown at the tightest tolerance that fits the budget and at every tolerance on the "
             f"way there ({', '.join(f'{t:g}' for t in LADDER)}; {LADDER[-1]:g} the cap). Each opens a "
-            "paragraph at the site's size, 91 CSS px tall, and draws itself in; switching versions "
+            f"paragraph at the site's size, {DISPLAY_PX:.0f} CSS px tall, and draws itself in; switching versions "
             "shows the new one at once. Keep each at the version you would put on the site, a tighter "
             "one over budget if smoothing damaged it, or say it is no longer a keeper. Click an "
             "initial to enlarge it and see where its outline differs from the cut you judged.")
-    data = {"routes": ROUTES, "items": items, "base": base,
+    data = {"routes": routes(spec), "items": items, "base": base,
             "text": {c: TEXT[c][1] for c in letters}}
-    page = fill("compare.html", TITLE=html.escape(title), LEDE=html.escape(lede),
-                DATA=json.dumps(data).replace("</", "<\\/"))
-    (out / "compare.html").write_text(page)
-    print(f"{out / 'compare.html'}: {len(items)} initials, "
-          f"{sum(len(x['versions']) for x in items)} versions, {len(page) / 1e6:.1f} MB")
+    return fill("compare.html", TITLE=html.escape(title), LEDE=html.escape(lede), BASE=f"{base:g}",
+                DATA=json.dumps(data).replace("</", "<\\/")), items
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("name")
+    ap.add_argument("--title")
+    a = ap.parse_args()
+    spec = run.load(a.name)
+    made, items = page(spec, title=a.title)
+    f = ROOT / "out" / "runs" / spec["name"] / "compare.html"
+    f.write_text(made)
+    print(f"{f}: {len(items)} initials, "
+          f"{sum(len(x['versions']) for x in items)} versions, {len(made) / 1e6:.1f} MB")
 
 
 if __name__ == "__main__":

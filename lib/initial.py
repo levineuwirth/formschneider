@@ -27,8 +27,11 @@ def initial_svg(path: Path, box: tuple[int, int], credit: str,
     frame, the cuts are marked as grown from it (.initial-growth), each
     keeping its hairline itself, as the site's CSS sets vector-effect only
     on cuts that are not growth; the outline (.initial-outline) shows when
-    the page's stage draws the letter alone."""
+    the page's stage draws the letter alone. The credit goes in as a
+    comment, which may not hold two hyphens together: they are written as
+    a dash."""
     w, h = box
+    credit = credit.replace("--", "–")
     d = fmt(path)
     grown = outline is not None
     cls = "initial-cut initial-growth" if grown else "initial-cut"

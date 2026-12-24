@@ -458,6 +458,47 @@ def test_the_credit_reads_as_words():
          "at": {"sent": "2026-11-11T00:00:00+00:00"}, "terms": "T."}
     c = run.credit({"name": "t"}, r)
     assert "Cut: width 2048, median 3, speck 20, tolerance 2." in c and "{" not in c
+    # the tolerance it was cut at, read the same whether the caller holds 3 or 3.0
+    assert run.credit({"name": "t"}, r, 3) == run.credit({"name": "t"}, r, 3.0)
+    assert "tolerance 3." in run.credit({"name": "t"}, r, 3.0) and "tolerance 2.5." in run.credit({"name": "t"}, r, 2.5)
+
+
+def test_finishing_names_the_picture_it_refuses(spec):
+    spec, root = spec
+    spec["routes"], spec["letters"], spec["attempts"] = ["whole"], "F", 1
+
+    def blank(model, **params):
+        return lambda req: Result(png(Image.new("L", req.size, 255)), request_id="req_blank", seconds=0.0)
+    run.execute(spec, {"fake": blank}, go=True, root=root, log=quiet)
+    with pytest.raises(SystemExit, match="whole-ebgi-F-01: the cut found no ink"):
+        run.finish(spec, root)
+
+
+def test_the_helpers_every_script_reads_a_run_by(spec):
+    spec, root = spec
+    spec["letters"], spec["attempts"] = "F", 1
+    assert run.saved(spec, root) == [] and run.verdicts(spec, root) == {}
+    with pytest.raises(SystemExit, match="no verdicts"):
+        run.verdicts(spec, root, must=True)
+    run.execute(spec, {"fake": fake_adapter}, go=True, root=root, log=quiet)
+    made = run.saved(spec, root)
+    assert [r["id"] for r in made] == ["whole-ebgi-F-01", "ornament-ebgi-F-01"]      # the record's order
+    out = root / "out/runs/t"
+    assert run.made(out, made[0]) == (out / made[0]["output"]["file"]).read_bytes()
+    (root / "runs/t/verdicts.jsonl").write_text(
+        '{"kind": "initial", "id": "whole-ebgi-F-01", "verdict": "keep"}\n'
+        '{"kind": "set", "route": "whole", "judgment": "yes"}\n')
+    assert run.verdicts(spec, root) == {"whole-ebgi-F-01": "keep"}
+    gray, cut, letter = run.cuts(out, made[1])
+    assert letter and cut.box == (1000, 1000) and gray.mode == "L"
+
+
+def test_a_page_names_the_routes_as_the_run_has_them():
+    from specimens import routes
+    both = routes({"routes": ["ornament", "whole"], "letter": {"weight": "Bold"}})
+    assert [r["key"] for r in both] == list(run.ROUTES)                       # the runner's order
+    assert both[1]["note"] == "Spectral Bold's capital kept; the model drew the rest."
+    assert [r["key"] for r in routes({"routes": ["whole"]})] == ["whole"]
 
 
 def test_registration_reads_where_the_model_drew_the_letter():

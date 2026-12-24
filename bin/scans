@@ -41,14 +41,11 @@ sys.path.insert(0, str(ROOT / "lib"))
 from PIL import Image
 
 from bench import contact, table
-from finish import BUDGET, FINISH, threshold
-from initial import initial_svg, measure
+from finish import BUDGET, EVAL, FINISH, Traced, fidelity, threshold
 from prepare import Prep, box_for, otsu, prepare
-from raster import bare_svg, deviation, edge, iou, rasterize
-from simplify import simplify
+from raster import bare_svg, edge, rasterize
 from trace import Cut, trace
 
-EVAL = 1000
 PREPS = dict(width=(None, 2048), median=(0, 3))
 CUTS = dict(speck=(2, 20, 100), tolerance=(0, 1, 2, 3))
 BLIND = FINISH  # the trial's fixed finishing (lib/finish.py)
@@ -75,27 +72,24 @@ def run(scan: dict, width, median) -> list[dict]:
     rows = []
     for speck in CUTS["speck"]:
         cut = Cut(threshold=otsu(pic), turdsize=round(speck * px * px))
-        traced = trace(pic, box, cut)
+        traced = Traced(trace(pic, box, cut), box)
         for tolerance in CUTS["tolerance"]:
-            path = simplify(traced, tolerance) if tolerance else traced
-            svg = initial_svg(path, box, credit(
+            path, svg, m = traced.written(tolerance, credit(
                 scan, f"Prepared {Prep(width, median, level)}; {cut}; refit within {tolerance}."))
-            m = measure(path, svg)
-            drawn = rasterize(bare_svg(path, box), ref.width)
-            strays, lost = deviation(ref, drawn)
+            f = fidelity(ref, path, box)
             knobs = dict(width=width, median=median, speck=speck, tolerance=tolerance)
             rows.append({"id": scan["id"], "idiom": scan["idiom"], "px": max(pic.size), **knobs,
                          **m, "path_kb": m["path_bytes"] / 1000, "br_kb": m["br_bytes"] / 1000,
                          "budget": m["path_bytes"] / BUDGET, "edge": scan_edge,
                          "per_edge": m["path_bytes"] / scan_edge,
-                         "iou": round(iou(ref, drawn), 4), "strays": strays, "lost": lost,
+                         "iou": f["iou"], "strays": f["strays"], "lost": f["lost"],
                          "blind": knobs == BLIND, "svg": svg, "bare": bare_svg(path, box)})
     return rows
 
 
 def credit(scan: dict, how: str) -> str:
     return (f"{scan['letter']} traced from {scan['title']} ({scan['page']}), "
-            f"{scan['license']}. {how}").replace("--", "–")
+            f"{scan['license']}. {how}")
 
 
 def main() -> None:

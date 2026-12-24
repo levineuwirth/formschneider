@@ -33,7 +33,7 @@ def docs(folder: File) -> dict[str, dict]:
 def main() -> None:
     spec = run.load(sys.argv[1])
     src = File(sys.argv[2])
-    saved = {r["id"]: r for r in run.requests(spec).values() if r["state"] == "saved"}
+    saved = {r["id"]: r for r in run.saved(spec)}
     verdicts, sets = docs(src / "verdicts"), docs(src / "sets")
     if stray := sorted(set(verdicts) - set(saved)):
         sys.exit(f"verdicts on pictures the record has not saved: {', '.join(stray)}")

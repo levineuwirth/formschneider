@@ -41,13 +41,8 @@ def gather(spec: dict, root: File) -> dict[str, bytes]:
     src, out = root / "runs" / spec["name"], root / "out" / "runs" / spec["name"]
     files = {"records.jsonl": (src / "records.jsonl").read_bytes(),
              "spec.toml": (src / "spec.toml").read_bytes()}
-    for r in run.requests(spec, root).values():
-        if r["state"] != "saved":
-            continue
-        data = (out / r["output"]["file"]).read_bytes()
-        if sha(data) != r["output"]["sha256"]:
-            sys.exit(f"{r['id']}: the picture is not the one recorded; nothing packed")
-        files[r["output"]["file"]] = data
+    for r in run.saved(spec, root):
+        files[r["output"]["file"]] = run.made(out, r)
         i = r["inputs"]
         kept = [(d, "png") for d in [*i["refs"].values(), i.get("canvas"), i.get("editable")]]
         kept += [(d, "json") for d in (r.get("schema") or {}).values()]

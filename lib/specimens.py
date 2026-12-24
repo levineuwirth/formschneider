@@ -1,8 +1,11 @@
 """What the curation pages set an initial in: an opening paragraph from
 levineuwirth.org for each letter, and the routes as the pages name them;
-and the pages' shared styles (bench.css) put into a template."""
+and the pages' shared styles (bench.css) and script (page.js) put into a
+template."""
 
 from pathlib import Path as File
+
+from run import ROUTES
 
 # Opening paragraphs from the site's essays, one per letter, so an initial
 # is judged where it would stand.
@@ -34,18 +37,28 @@ TEXT = {
           "observable in lived form."),
 }
 
-ROUTES = [
-    {"key": "whole", "title": "Whole initials", "short": "whole initials",
-     "note": "Letter and ornament both drawn by the model."},
-    {"key": "ornament", "title": "Ornament only", "short": "ornament-only initials",
-     "note": "Spectral SemiBold's capital kept; the model drew the rest."},
-]
+# How a page names each route the runner knows (run.ROUTES, whose order is the pages').
+_NAMED = {
+    "whole": {"title": "Whole initials", "short": "whole initials",
+              "note": "Letter and ornament both drawn by the model."},
+    "ornament": {"title": "Ornament only", "short": "ornament-only initials",
+                 "note": "Spectral {weight}'s capital kept; the model drew the rest."},
+}
+assert set(_NAMED) == set(ROUTES)
+
+
+def routes(spec: dict) -> list[dict]:
+    """A run's routes as its pages name them, the kept letter by the weight the spec sets."""
+    weight = spec.get("letter", {}).get("weight", "")
+    return [{"key": k, **{n: v.format(weight=weight) for n, v in _NAMED[k].items()}}
+            for k in ROUTES if k in spec["routes"]]
 
 
 def page(template: str, **fill: str) -> str:
-    """A page template with the bench's styles and each __KEY__ filled."""
+    """A page template with the bench's styles and script and each __KEY__ filled."""
     here = File(__file__).resolve().parent
     out = (here / template).read_text().replace("__BENCH_CSS__", (here / "bench.css").read_text())
+    out = out.replace("__PAGE_JS__", (here / "page.js").read_text().rstrip("\n"))
     for k, v in fill.items():
         out = out.replace(f"__{k}__", v)
     return out

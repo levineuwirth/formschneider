@@ -83,6 +83,6 @@ def test_a_picture_or_an_input_that_is_not_the_recorded_one_is_not_packed(made):
         archive.pack(spec, root)
     kept.write_bytes(was)
     (root / "out/runs/t/images/whole-ebgi-F-01.png").write_bytes(b"x")
-    with pytest.raises(SystemExit, match="not the one recorded"):
+    with pytest.raises(SystemExit, match="not the one the record says was made"):
         archive.pack(spec, root)
     assert not (root / "runs/t/archives.json").exists()

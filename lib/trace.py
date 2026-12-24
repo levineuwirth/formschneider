@@ -10,7 +10,7 @@ from pathlib import Path as File
 from PIL import Image
 
 from paths import Path, parse, transform
-from raster import flatten
+from raster import flatten, ink
 
 
 @dataclass(frozen=True)
@@ -23,8 +23,7 @@ class Cut:
 
 
 def trace(img: Image.Image, box: tuple[int, int], cut: Cut = Cut()) -> Path:
-    gray = flatten(img)
-    bw = gray.point(lambda v: 0 if v < cut.threshold * 255 else 255, "1")
+    bw = Image.fromarray(~ink(flatten(img), cut.threshold))   # ink black, as potrace reads a bitmap
     with tempfile.TemporaryDirectory() as tmp:
         pbm = File(tmp) / "in.pbm"
         bw.save(pbm)

@@ -27,6 +27,7 @@ ROOT = File(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "lib"))
 
 from bench import contact
+from finish import EVAL
 from fonts import EBGI
 from glyph import glyph
 from initial import initial_svg, measure
@@ -34,7 +35,6 @@ from raster import bare_svg, iou, rasterize
 from trace import Cut, trace
 
 CREDIT = "{c} from EB Garamond Initials, Georg Duffner; SIL Open Font License 1.1. {how}"
-EVAL = 1000
 WIDTHS = (512, 1024, 2048)
 GRID = dict(turdsize=(2, 10, 40), alphamax=(0.8, 1.0, 1.334), opttolerance=(0.2, 0.5, 1.0))
 

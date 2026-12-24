@@ -83,7 +83,7 @@ def registration(output: Image.Image, canvas: Image.Image, lay: Layout, grow: fl
     stretch = abs(math.log(out.width / out.height * canvas.height / canvas.width))
     if out.size != canvas.size:
         out = out.resize(canvas.size, Image.Resampling.LANCZOS)
-    drawn = np.asarray(out) <= round(otsu(out) * 255)
+    drawn = ink(out, otsu(out), inclusive=True)
     letter = ink(canvas)
     x0, y0, x1, y1 = lay.block
     ppu = (x1 - x0) / lay.box[0]

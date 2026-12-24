@@ -35,13 +35,17 @@ def prepare(img: Image.Image, prep: Prep = Prep(), crop=None) -> Image.Image:
 
 
 def otsu(gray: Image.Image) -> float:
-    """The gray level that best splits ink from ground, as a fraction."""
+    """The gray level that best splits ink from ground, as a fraction: the
+    top of the darker class. A picture of one gray has nothing to split,
+    and its level is that gray."""
     hist = np.bincount(np.asarray(gray).ravel(), minlength=256).astype(float)
     p = hist / hist.sum()
     w = np.cumsum(p)
     mu = np.cumsum(p * np.arange(256))
     with np.errstate(divide="ignore", invalid="ignore"):
         between = (mu[-1] * w - mu) ** 2 / (w * (1 - w))
+    if np.isnan(between).all():
+        return float(np.flatnonzero(hist)[0]) / 255
     return float(np.nanargmax(between)) / 255
 
 

@@ -32,8 +32,23 @@ def flatten(img: Image.Image) -> Image.Image:
     return img.convert("L")
 
 
-def ink(img: Image.Image, threshold: float = 0.5) -> np.ndarray:
-    return np.asarray(img) < threshold * 255
+def ink(img: Image.Image, level: float = 0.5, inclusive: bool = False) -> np.ndarray:
+    """Where a picture is ink: darker than `level`, a fraction of white. The
+    one place that says so.
+
+    The cut, and the picture its fidelity is measured against, take ink as
+    strictly below Otsu's level (prepare.otsu), so a pixel at the level
+    itself is ground: the scans bench fixed the finishing so before any
+    generated picture was seen. Where ink is only located
+    (the crop to a whole initial's ink, the model's own letter in
+    registration) it is Otsu's class itself, the level included
+    (`inclusive`). The two differ by the pixels at exactly the level: a few
+    hundred of four million in a model's picture, and enough to move every
+    cut made so far, so neither is changed to the other here. A picture of
+    two grays only has no pixel strictly below the level, and so no ink for
+    the cut, which finishing refuses (finish.traced)."""
+    a = np.asarray(img)
+    return a <= round(level * 255) if inclusive else a < level * 255
 
 
 def iou(a: Image.Image, b: Image.Image) -> float:

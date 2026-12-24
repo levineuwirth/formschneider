@@ -3,7 +3,9 @@
 
 Every saved picture of a run is traced once with the trial's fixed
 finishing, then refit at each tolerance given, in units of the 1000-unit
-box (the fixed finishing's is 2). Each refit is measured for cost, its
+box (the fixed finishing's is 2), by the function finishing itself uses
+(lib/finish.py), so a cut here at a tolerance is finishing's file at that
+tolerance. Each refit is measured for cost, its
 path data against the budget, and for how far its outline moves from the
 fixed finishing's, the cut the author judged: deviation both ways at 2 px
 per unit, as the 95th and 99th percentiles and the maximum, in units, and
@@ -36,13 +38,11 @@ ROOT = File(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "lib"))
 import run
 from bench import contact, table
-from finish import BUDGET, DISPLAY_PX, FINISH, LADDER, traced
-from initial import initial_svg, measure
+from finish import BUDGET, DISPLAY_PX, FINISH, LADDER
 from raster import bare_svg, edge, rasterize
-from simplify import simplify
 
 PER_UNIT = 2      # px per unit when outlines are compared
-DISPLAY = 182     # px tall: the initial's 91 CSS px on a 2x screen
+DISPLAY = round(2 * DISPLAY_PX)   # px tall: the initial's height on the page, on a 2x screen
 ENLARGED = 600
 
 
@@ -69,37 +69,33 @@ def moved(base, loose) -> dict:
     return out
 
 
+def tolerances(given: str) -> list:
+    """The tolerances asked for and the fixed finishing's, each once and in
+    order; a whole one as the ladder holds it, so 3 and 3.0 are one."""
+    asked = {float(t) for t in given.split(",")} | {float(FINISH["tolerance"])}
+    return [int(t) if t.is_integer() else t for t in sorted(asked)]
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("name")
     ap.add_argument("--tolerance", default=",".join(f"{t:g}" for t in LADDER))
     a = ap.parse_args()
-    tols = sorted({float(t) for t in a.tolerance.split(",")} | {float(FINISH["tolerance"])})
+    tols = tolerances(a.tolerance)
     spec = run.load(a.name)
     out = ROOT / "out" / "runs" / spec["name"]
     sweep = out / "sweep"
-    verdicts = {}
-    vfile = ROOT / "runs" / spec["name"] / "verdicts.jsonl"
-    if vfile.exists():
-        for line in vfile.read_text().splitlines():
-            x = json.loads(line)
-            if x["kind"] == "initial":
-                verdicts[x["id"]] = x["verdict"]
+    verdicts = run.verdicts(spec)
     rows, cuts = [], {}
-    saved = sorted((r for r in run.requests(spec).values() if r["state"] == "saved"),
-                   key=lambda r: r["id"])
+    saved = sorted(run.saved(spec), key=lambda r: r["id"])
     for n, r in enumerate(saved, 1):
-        raw, box = traced(run.picture(out, r))
-        letter = run.letter_outline(out, r, box)
-        paths = {t: simplify(raw, t) for t in tols}
-        base = raster(paths[FINISH["tolerance"]], box, 1000 * PER_UNIT)
+        _, cut, letter = run.cuts(out, r)
+        box = cut.box
+        base = raster(cut.at(FINISH["tolerance"]), box, 1000 * PER_UNIT)
         for t in tols:
-            path = paths[t]
-            finish = FINISH | {"tolerance": t}
-            svg = initial_svg(path, box, run.credit(spec, r, finish), letter)
+            path, svg, m = cut.written(t, run.credit(spec, r, t), letter)
             (sweep / f"t{t:g}").mkdir(parents=True, exist_ok=True)
             (sweep / f"t{t:g}" / f"{r['id']}.svg").write_text(svg)
-            m = measure(path, svg)
             mv = moved(base, raster(path, box, 1000 * PER_UNIT))
             px = DISPLAY_PX / box[1]  # CSS px per unit, the page setting the initial by height
             rows.append({"id": r["id"], "route": r["route"], "letter": r["letter"],

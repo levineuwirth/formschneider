@@ -48,14 +48,12 @@ from PIL import Image
 
 from bench import contact
 from canvas import Layout, halo_view, letter_canvas, png, put_back, references, registration
-from finish import BUDGET, FINISH, crop_to_ink, fitted, measures, traced
+from finish import BUDGET, FINISH, NoOutlines, Traced, crop_to_ink, measures, traced
 from fonts import EBGI, SPECTRAL
-from initial import initial_svg, measure
 from letter import capital
 from model import NotSent, Request, error_fields
 from paths import Path, fmt
 from raster import bare_svg, flatten, rasterize
-from simplify import simplify
 
 ROOT = File(__file__).resolve().parent.parent
 ROUTES = ("whole", "ornament")
@@ -105,6 +103,24 @@ def requests(spec: dict, root: File = ROOT) -> dict[str, dict]:
         r["state"] = e["event"]
         r.setdefault("at", {})[e["event"]] = e["at"]
     return out
+
+
+def saved(spec: dict, root: File = ROOT) -> list[dict]:
+    """The requests whose pictures were made and kept, in the record's order."""
+    return [r for r in requests(spec, root).values() if r["state"] == "saved"]
+
+
+def verdicts(spec: dict, root: File = ROOT, must: bool = False) -> dict[str, str]:
+    """The author's verdict on each initial, keep or reject, by its id
+    (runs/NAME/verdicts.jsonl, which bin/verdicts writes); none where the
+    run has not been judged, unless the caller must have them."""
+    f = root / "runs" / spec["name"] / "verdicts.jsonl"
+    if not f.exists():
+        if must:
+            raise SystemExit(f"{spec['name']} has no verdicts: publish bin/curate's page, judge, then bin/verdicts")
+        return {}
+    lines = [json.loads(x) for x in f.read_text().splitlines()]
+    return {x["id"]: x["verdict"] for x in lines if x["kind"] == "initial"}
 
 
 def _log(spec: dict, root: File, event: str, request: str, **fields) -> None:
@@ -273,8 +289,8 @@ def execute(spec: dict, adapters: dict, go: bool = False, limit: int | None = No
         for k in lost:
             _log(spec, root, "abandoned", k)
         reqs = requests(spec, root)
-    made = {r["id"] for r in reqs.values() if r["state"] == "saved"}
-    todo = [j for j in plan(spec) if j.id not in made][:limit]
+    have = {r["id"] for r in saved(spec, root)}
+    todo = [j for j in plan(spec) if j.id not in have][:limit]
     if len(reqs) + len(todo) > spec["max_requests"]:
         raise SystemExit(f"{len(reqs)} requests made and {len(todo)} to make: over the run's "
                          f"max_requests ({spec['max_requests']})")
@@ -283,7 +299,7 @@ def execute(spec: dict, adapters: dict, go: bool = False, limit: int | None = No
     for name, img in refs:
         img.save(out / "inputs" / f"ref-{name}.png")
     est = sum(_model(spec, j).get("est_usd", 0) for j in todo)
-    log(f"{spec['name']}: {len(made)} made, {len(todo)} to make, about ${est:.2f} by the spec's estimates")
+    log(f"{spec['name']}: {len(have)} made, {len(todo)} to make, about ${est:.2f} by the spec's estimates")
     for j in todo:
         req, _ = request(spec, j, refs)
         if req.image is not None:
@@ -346,14 +362,19 @@ def execute(spec: dict, adapters: dict, go: bool = False, limit: int | None = No
     return todo
 
 
+def made(out: File, r: dict) -> bytes:
+    """A saved request's picture as it came, checked against the record."""
+    data = (out / r["output"]["file"]).read_bytes()
+    if _sha(data) != r["output"]["sha256"]:
+        raise SystemExit(f"{r['id']}: the picture is not the one the record says was made")
+    return data
+
+
 def picture(out: File, r: dict) -> Image.Image:
     """A saved request's picture as finishing takes it, checked against the
     record, with the letter put back (ornament route) from the inputs kept
     when it was sent."""
-    data = (out / r["output"]["file"]).read_bytes()
-    if _sha(data) != r["output"]["sha256"]:
-        raise SystemExit(f"{r['id']}: the picture is not the one the record says was made")
-    gray = flatten(Image.open(io.BytesIO(data)))   # a picture sent back transparent lies on white
+    gray = flatten(Image.open(io.BytesIO(made(out, r))))   # a picture sent back transparent lies on white
     if r.get("crop") == "ink":
         gray = crop_to_ink(gray)
     elif r.get("crop"):
@@ -373,11 +394,8 @@ def letter_registration(out: File, r: dict) -> dict:
     the canvas kept when it was sent, both checked. Empty for a whole one."""
     if r["route"] != "ornament":
         return {}
-    data = (out / r["output"]["file"]).read_bytes()
-    if _sha(data) != r["output"]["sha256"]:
-        raise SystemExit(f"{r['id']}: the picture is not the one the record says was made")
     i = r["inputs"]
-    return registration(Image.open(io.BytesIO(data)), _kept(out, i["canvas"]).convert("L"),
+    return registration(Image.open(io.BytesIO(made(out, r))), _kept(out, i["canvas"]).convert("L"),
                         Layout(tuple(r["size"]), tuple(i["block"]), tuple(i["box"])), i["grow"])
 
 
@@ -404,6 +422,18 @@ def letter_outline(out: File, r: dict, box: tuple[int, int]) -> Path | None:
                          "(its settings, the font, or the renderer differ)")
     kx, ky = box[0] / lbox[0], box[1] / lbox[1]
     return [[(op, tuple((x * kx, y * ky) for x, y in pts)) for op, pts in sub] for sub in path]
+
+
+def cuts(out: File, r: dict) -> tuple[Image.Image, Traced, Path | None]:
+    """A saved request's picture as finishing takes it, its outlines as the
+    fixed finishing traces them, and the kept letter's own outline where
+    there is one: what every cut of it, at any tolerance, is made from."""
+    gray = picture(out, r)
+    try:
+        cut = traced(gray)
+    except NoOutlines as e:
+        raise SystemExit(f"{r['id']}: {e}") from e
+    return gray, cut, letter_outline(out, r, cut.box)
 
 
 def tools() -> dict:
@@ -438,20 +468,18 @@ def finish(spec: dict, root: File = ROOT, out: File | None = None) -> list[dict]
     out = out or root / "out" / "runs" / spec["name"]
     (out / "finished").mkdir(parents=True, exist_ok=True)
     rows, cells = [], {}
-    for r in (r for r in requests(spec, root).values() if r["state"] == "saved"):
-        gray = picture(out, r)
-        raw, box = traced(gray)
-        letter = letter_outline(out, r, box)
-        path = simplify(raw, FINISH["tolerance"])
-        svg = initial_svg(path, box, credit(spec, r), letter)
+    for r in saved(spec, root):
+        gray, cut, letter = cuts(out, r)
+        box = cut.box
+        path, svg, cost = cut.written(FINISH["tolerance"], credit(spec, r), letter)
         (out / "finished" / f"{r['id']}.svg").write_text(svg)
-        fit, t = fitted(raw)
-        fit_svg = initial_svg(fit, box, credit(spec, r, FINISH | {"tolerance": t}), letter)
+        _, t = cut.fitted()
+        _, fit_svg, fit_cost = cut.written(t, credit(spec, r, t), letter)
         (out / "finished" / "fitted").mkdir(exist_ok=True)
         (out / "finished" / "fitted" / f"{r['id']}.svg").write_text(fit_svg)
-        fit_bytes = measure(fit, fit_svg)["path_bytes"]
+        fit_bytes = fit_cost["path_bytes"]
         row = {"id": r["id"], "route": r["route"], "model": r["model"], "letter": r["letter"],
-               "attempt": r["attempt"], **measures(gray, path, box, svg), "box": list(box),
+               "attempt": r["attempt"], **measures(gray, path, box, cost), "box": list(box),
                "outline_bytes": len(fmt(letter)) if letter else 0,
                "fit_tolerance": t, "fit_path_bytes": fit_bytes,
                "fit_budget": round(fit_bytes / BUDGET, 3), **letter_registration(out, r)}
@@ -467,11 +495,14 @@ def finish(spec: dict, root: File = ROOT, out: File | None = None) -> list[dict]
     return rows
 
 
-def credit(spec: dict, r: dict, finish: dict = FINISH) -> str:
+def credit(spec: dict, r: dict, tolerance: float = FINISH["tolerance"]) -> str:
+    """An initial's credit, as its file carries it: who drew what, the
+    request, the terms, and the finishing at the tolerance it was cut at."""
+    finish = FINISH | {"tolerance": f"{tolerance:g}"}   # 3, whether the caller holds 3 or 3.0
     who = f"{r['model']} ({r['provider']})"
     what = (f"ornament drawn by {who} around {r['inputs']['letter']}'s capital "
             f"(SIL Open Font License 1.1)" if r["route"] == "ornament" else f"drawn by {who}")
     return (f"{r['letter']}, {what}; formschneider {spec['name']}/{r['id']}, "
             f"{r['at']['sent'][:10]}. {r.get('terms') or ''} "
             f"Cut: {', '.join(f'{k} {v}' for k, v in finish.items())}"
-            f"{', cropped to its ink' if r.get('crop') == 'ink' else ''}.").replace("--", "–")
+            f"{', cropped to its ink' if r.get('crop') == 'ink' else ''}.")

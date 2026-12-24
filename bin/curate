@@ -19,18 +19,14 @@ from pathlib import Path as File
 ROOT = File(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "lib"))
 import run
-from specimens import ROUTES, TEXT, page as fill
+from specimens import TEXT, page as fill, routes
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("name")
-    ap.add_argument("--title")
-    a = ap.parse_args()
-    spec = run.load(a.name)
-    out = ROOT / "out" / "runs" / spec["name"]
+def page(spec: dict, root: File = ROOT, title: str | None = None) -> tuple[str, int]:
+    """The run's curation page, and how many initials it holds."""
+    out = root / "out" / "runs" / spec["name"]
     measures = {m["id"]: m for m in json.loads((out / "finished" / "measures.json").read_text())}
-    reqs = [r for r in run.requests(spec).values() if r["state"] == "saved"]
+    reqs = run.saved(spec, root)
     items = []
     for r in sorted(reqs, key=lambda r: (r["route"], r["letter"], r["attempt"])):
         m = measures[r["id"]]
@@ -40,19 +36,29 @@ def main() -> None:
     models = sorted({r["model"] for r in reqs})
     days = sorted({r["at"]["sent"][:10] for r in reqs})
     letters = [c for c in spec["letters"] if any(i["letter"] == c for i in items)]
-    title = a.title or f"{spec['name']} curation"
+    title = title or f"{spec['name']} curation"
     lede = (f"{len(items)} initials drawn by {', '.join(models)} on {', '.join(days)}: "
             f"{spec['attempts']} attempts at each of {len(letters)} letters by each route, all cut with "
             "the trial's fixed finishing. Each opens a paragraph from levineuwirth.org at the site's "
             "size, 23 px Spectral and three lines tall, and draws itself in as it does there. "
             "Click an initial to enlarge it.")
-    data = {"routes": [r for r in ROUTES if r["key"] in spec["routes"]], "letters": letters,
+    data = {"routes": routes(spec), "letters": letters,
             "items": items, "text": {c: TEXT[c][1] for c in letters},
             "sources": {c: TEXT[c][0] for c in letters}}
-    page = fill("curate.html", TITLE=html.escape(title), LEDE=html.escape(lede),
-                DATA=json.dumps(data).replace("</", "<\\/"))
-    (out / "curate.html").write_text(page)
-    print(f"{out / 'curate.html'}: {len(items)} initials, {len(page) / 1e6:.1f} MB")
+    return fill("curate.html", TITLE=html.escape(title), LEDE=html.escape(lede),
+                DATA=json.dumps(data).replace("</", "<\\/")), len(items)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("name")
+    ap.add_argument("--title")
+    a = ap.parse_args()
+    spec = run.load(a.name)
+    made, n = page(spec, title=a.title)
+    f = ROOT / "out" / "runs" / spec["name"] / "curate.html"
+    f.write_text(made)
+    print(f"{f}: {n} initials, {len(made) / 1e6:.1f} MB")
 
 
 if __name__ == "__main__":

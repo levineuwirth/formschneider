@@ -32,8 +32,7 @@ def main() -> None:
     src = File(sys.argv[2]) / "choices"
     out = ROOT / "out" / "runs" / spec["name"]
     finished = {m["id"]: m for m in json.loads((out / "finished" / "measures.json").read_text())}
-    lines = [json.loads(x) for x in (ROOT / "runs" / spec["name"] / "verdicts.jsonl").read_text().splitlines()]
-    kept = {x["id"] for x in lines if x["kind"] == "initial" and x["verdict"] == "keep"}
+    kept = {i for i, v in run.verdicts(spec, must=True).items() if v == "keep"}
     over = {i for i in kept if finished[i]["path_bytes"] > BUDGET}
     choices = {f.stem: json.loads(f.read_text()) for f in sorted(src.glob("*.json"))}
     if stray := sorted(set(choices) - over):
