@@ -315,7 +315,7 @@ def test_a_spec_is_checked_against_its_endpoint():
 
 
 @pytest.mark.parametrize("name,count", [("matched-rinceau", 288), ("pilot-ornament-prompt", 12),
-                                        ("pilot-fal", 10)])
+                                        ("pilot-ornament-open", 12), ("pilot-fal", 10)])
 def test_the_runs_prepared_fit_their_endpoints_and_their_ceilings(name, count):
     spec = run.load(name)
     for m in spec["model"]:
@@ -324,6 +324,25 @@ def test_the_runs_prepared_fit_their_endpoints_and_their_ceilings(name, count):
     jobs = run.plan(spec)
     assert len(jobs) == count == len({j.id for j in jobs}) and count <= spec["max_requests"]
     assert {m["model"] for m in spec["model"] if m["provider"] == "fal"} <= set(ENDPOINTS)
+
+
+def test_the_fal_pilot_is_the_matched_run_in_small():
+    # the pilot's findings (prices, Ideogram's mask, sizes) are only the matched
+    # run's if the two ask the same thing: a correction to one goes into both
+    pilot, matched = run.load("pilot-fal"), run.load("matched-rinceau")
+    fal_models = lambda spec: [m for m in spec["model"] if m["provider"] == "fal"]
+    assert pilot["model"] == fal_models(pilot) == fal_models(matched)
+    for part in ("prompt", "letter", "refs", "finish", "idiom", "routes"):
+        assert pilot[part] == matched[part], part
+    assert set(pilot["letters"]) <= set(matched["letters"])
+    mine = {j.id: j for j in run.plan(matched)}
+    refs = run.references(run.EBGI, pilot["refs"]["letters"])
+    for j in run.plan(pilot):                       # each of its requests is one the matched run makes
+        a, b = run.request(pilot, j, refs)[0], run.request(matched, mine[j.id], refs)[0]
+        assert (a.prompt, a.size, [n for n, _ in a.refs]) == (b.prompt, b.size, [n for n, _ in b.refs])
+        assert (a.image is None) == (b.image is None)
+        if a.image is not None:
+            assert png(a.image) == png(b.image) and (a.editable == b.editable).all()
 
 
 @pytest.fixture

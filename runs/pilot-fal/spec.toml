@@ -12,7 +12,9 @@
 # - The sizes the models answer at, for 3:2 asked as an aspect ratio.
 #
 # W, for its wide canvas. Settings and prompts are the matched run's; the
-# models' entries are copied from it, prices included. Nothing has been sent.
+# models' entries are copied from it, prices included, and a test holds the
+# two specs to each other (tests/test_fal.py), so what the pilot finds is
+# written into both. Nothing has been sent.
 
 letters = "W"
 attempts = 1
